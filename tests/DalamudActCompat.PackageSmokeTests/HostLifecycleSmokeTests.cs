@@ -165,9 +165,9 @@ internal static class HostLifecycleSmokeTests
         var plugin = Path.Combine(currentDirectory, "community.lifecycle"); Directory.CreateDirectory(plugin);
         var fixture = Path.Combine(repository.FullName, "tests", "DalamudActCompat.HostSmokeTests", "bin", "Release",
 #if DACT_TAIWAN
-            "net9.0-windows10.0.17763.0",
+            "net9.0-windows",
 #else
-            "net10.0-windows10.0.17763.0",
+            "net10.0-windows",
 #endif
             "DalamudActCompat.HostSmokeTests.dll");
         File.Copy(fixture, Path.Combine(plugin, "fixture.dll"));
