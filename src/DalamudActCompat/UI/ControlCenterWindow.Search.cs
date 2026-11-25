@@ -131,6 +131,7 @@ public sealed partial class ControlCenterWindow
             get: () => configuration.Fflogs.Enabled, set: value => { configuration.Fflogs.Enabled = value; saveConfiguration(); });
         Setting("meter", "FFLogs Client ID / Client Secret", "FFLogs client ID / secret", "战斗统计 · FFLogs", "Combat Meter · FFLogs", meter, "meter-fflogs");
         Setting("edit", "自定义榜单样式", "Customize meter style", "战斗统计 · 榜单模板", "Combat Meter · Template", meter, "meter-ranking", openMeterStyleEditor);
+        Setting("edit", "统计窗口文字颜色与描边", "Meter text color and outline", "战斗统计 · 榜单模板", "Combat Meter · Template", meter, "meter-ranking", openMeterStyleEditor);
 
         var overlays = Page.Overlays;
         Setting("layers", "Cactbot 设置 / 安装与更新", "Cactbot settings / install", "悬浮窗 · Cactbot", "Overlays · Cactbot", overlays, "cactbot-management");
