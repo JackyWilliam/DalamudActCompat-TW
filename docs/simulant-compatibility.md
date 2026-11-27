@@ -1,6 +1,6 @@
 # Simulant（仿生石）相容適配
 
-DACT 只提供使用者自行匯入的 Simulant 的執行時適配（0.4.3.0 起支援 v0.0.4.2，台服 1.0.0.11 起增加 v0.1.0.0）。未安裝時不顯示入口、推薦或專屬許可權項；產品不下載、不捆綁 Simulant。
+DACT 只提供使用者自行匯入的 Simulant 的執行時適配（0.4.3.0 起支援 v0.0.4.2，台服 1.0.0.11 起增加 v0.1.0.0，台服 1.0.2.0 起增加 v0.4.0.0）。未安裝時不顯示入口、推薦或專屬許可權項；產品不下載、不捆綁 Simulant。
 
 ## 使用者手動匯入
 
@@ -87,6 +87,32 @@ v0.1.0.0 要求邮差 1.3.6.7：检查程序集版本，并反射读取 `State` 
   全部经邮差的内存接口执行，只能在游戏内验证。
 - 上游主分支在 v0.1.0.0 之后又有十几个提交，引入 Lumina 读取游戏资源并删除了内嵌 CSV，下一个版本需要重新核对。
   v0.1.0.0 标签里没有许可证文件；主分支随后加入了 GPL-3.0 的 LICENSE。
+
+## v0.4.0.0（已適配；離線驗證與國服本機遊戲內實測通過，台服尚未實測）
+
+上游 v0.4.0.0（DLL 5,001,728 位元組，SHA-256
+`9597A5497FFAB6F784B85883CED89D35CC37FF5FCA9CAE4E1F75DC7EF7C1CF5F`）不再依賴 PostNamazu 與 Triggernometry 的實體介面：
+改用自帶的混合模式 `SimuMagic`（由 `GreyMagic` 改名而來，經 Costura 內嵌為 `costura64.simumagic.dll`）直接附加遊戲處理程序，
+透過磁碟 EXE 掃描位址、以 Lumina 讀取用戶端遊戲資料，並直接讀取 `GameObjectManager` 實體表。
+
+DACT 依組件版本（`0.4.0.0`）走獨立適配分支，同時保留 `v0.0.4.2` 與 `v0.1.0.0` 的原有修補；未核對的中間版本（`0.1.0.1`～`0.3.x`）與高於 `0.4.0.0` 的版本都在載入前拒絕並說明原因。
+
+| 位置 | v0.4.0.0 的做法 |
+| --- | --- |
+| `costura64.simumagic.dll` | 與 PostNamazu 的 `GreyMagic` 相同，`SimuMagic.Executor` 呼叫了 .NET Framework 專屬的五參數 `EventWaitHandle` 建構函式。載入 Simulant 前先以 `dnlib` 改寫為 `EventWaitHandleAcl.Create` 並預先載入到同一個 `AssemblyLoadContext` |
+| `PluginHost.RefreshXivPlugin` | 上游每秒輪詢檢查 `FFXIV_ACT_Plugin.PluginStarted` 與 `DataSubscription`。改為冪等綁定 `XivPluginInterop.plugin`，並透過 `SimulantCompatibility.ObserveZoneChanges` 接收 DACT 的切換地圖通知；`_subscribedXivPlugin` 保持為 `null`，避免 `Dispose` 存取空的 `DataSubscription` |
+| `PluginHost.ReadGameProcess` / `UpdateGameProcess` / `RetryGameConnection` | 讀取遊戲處理程序改走 `SimulantCompatibility.GetStandaloneGameProcess`（只檢查 `simulant` 自己的 `NativeGameMemory` 權限，不再要求 PostNamazu 權限）；`UpdateGameProcess` 中的 `_subscribedXivPlugin` 改為讀取 `XivPluginInterop.plugin`；未授權時點擊重試連線會寫入提示日誌 |
+| `GameInterop.Connect` | 入口加入 `SimulantCompatibility.EnsureStandaloneNativeAccess` 權限檢查，未授權時禁止附加遊戲處理程序 |
+| `FirewallService.SendHookEnableCore` / `Enable` | 沿用 v0.1.0.0 的三處短跳與就近程式碼空洞修補及前置檢查，但記憶體讀取與處理程序控制代碼改走 Simulant 自己的 `GameInterop.Connection.Memory` 與獨立權限門檻，不再依賴 PostNamazu |
+| `XivNetworkLog.WriteLine` | 上游透過反射讀取 `FFXIV_ACT_Plugin._iocContainer` 寫入模擬戰鬥日誌；改為依 `FFXIV_ACT_Plugin` 的 `ParseMediator.BeforeLogLineRead` 格式（`[HH:mm:ss.fff] <LogMessageType> <HexId>:<payload>`）直接派發到 Host 的 `FormActMain.ParseRawLogLine`，供同一 Host 內的 Triggernometry 觸發，同時不汙染真實的 `Network_*.log` |
+| `PluginUpdater.RunAsync` / `PluginHost` 設定路徑 / `ZoneService.TryEnterTerritory` | 沿用 v0.1.0.0 的做法：停用自動更新、設定目錄重新導向到 ACT 資料目錄、保留區域載入追蹤日誌 |
+
+### 已知情況與驗證紀錄（v0.4.0.0）
+
+- 權限只需授予 Simulant 的「原生遊戲記憶體」，不再要求 PostNamazu 或 Triggernometry。
+- Host 在只啟用 Simulant（未啟用 Triggernometry）時也會掛上空的 `BeforeLogLineRead` 訂閱，確保 `/e sim ...` 默語指令能透過 `OnLogLineRead` 到達 `SimCommandListener`。
+- 2026-11-27 國服本機遊戲內實測（Debug 建置載入 `Simulant.dll` v0.4.0.0）：成功完成彈窗授權、預先載入 `SimuMagic` ACL 墊片、儲存設定至 DACT 的 `Config\Simulant.config.xml`、載入區域 1122 / 1238 並執行預設模擬（如 U7a P13 / P22），期間沒有 Simulant 錯誤或閃退。台服用戶端尚未實測。
+- `GenerateActLogs`（實驗性模擬 ACT 日誌）在離線冒煙測試中已驗證依 `ParseMediator` 格式派發至 `FormActMain.OnLogLineRead`，尚未在遊戲內實測開啟該選項後的觸發器連動。
 
 ## 維護者驗證
 
