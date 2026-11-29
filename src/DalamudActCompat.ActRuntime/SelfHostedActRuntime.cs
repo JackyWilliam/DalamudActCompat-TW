@@ -52,7 +52,14 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly IPluginLog log;
     private readonly IDataManager dataManager;
     private readonly Func<HostGameRegion> getGameRegion;
+    // The name ACT itself gives the local player; see where the parser is started.
+    internal const string ActSelfName = "YOU";
+
     private readonly Func<string> playerName;
+    private readonly Func<uint?, string, string>? localizeZoneName;
+    // Parser zone name -> the name overlays are shown; filled as zones are entered.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> overlayZoneNames =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<IReadOnlyList<ActPlayerIdentity>> playerIdentities;
     private readonly Func<ActPlayerPose?> localPlayerPose;
     private readonly IChatGui chatGui;
@@ -195,8 +202,10 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<ParserScope>? getParserScope = null,
         Func<IReadOnlyList<ActPlayerIdentity>>? observedPlayerIdentities = null,
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
-        Func<HostGameRegion>? getGameRegion = null)
+        Func<HostGameRegion>? getGameRegion = null,
+        Func<uint?, string, string>? localizeZoneName = null)
     {
+        this.localizeZoneName = localizeZoneName;
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.dataManager = dataManager;
@@ -786,10 +795,25 @@ public sealed class SelfHostedActRuntime : IDisposable
             ParseFilterMode = (int)ParserScopePolicy.ResolveEffectiveScope(getParserScope(), playerIdentities()),
         };
         configuration.Initialize(pluginInterface);
-        configuration.PlayerCharacterName = playerName();
+        // ACT calls the local player "YOU", and overlays find the player's own row by that
+        // name (Skyline's own-row colour, feedback a50f567d). This used to be the character's
+        // name, which is only known once a character is logged in: a normal launch starts the
+        // parser at the title screen and got "YOU", while a parser restarted in game (after an
+        // in-game update, for one) got the name and those overlays lost the row. The name is a
+        // process-wide static, so it is written on every start rather than left alone.
+        configuration.PlayerCharacterName = ActSelfName;
+        // The character's name used to reach OverlayPlugin's first ChangePrimaryPlayer event
+        // through the line above whenever the parser started in game; it still does, directly.
+        RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = playerName;
         try
         {
             var region = (Machina.FFXIV.GameRegion)getGameRegion();
+            // ACT builds for the Chinese client show zone names in Chinese and overlays made
+            // for them print the name as it comes; this parser reports English names. Other
+            // regions, the Taiwan client included, keep the parser's name.
+            RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer =
+                region == Machina.FFXIV.GameRegion.Chinese && localizeZoneName is not null
+                    ? LocalizeOverlayZoneName : null;
             log.Information(
                 $"Starting ACT parser with region={region}, " +
                 $"language={dataManager.Language}.");
@@ -1812,6 +1836,10 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         parser = null;
+        // The lookup is a static that points back at this runtime; a stopped parser has no
+        // overlay data to translate.
+        RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer = null;
+        RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = null;
         framework.Update -= OnFrameworkUpdate;
         try
         {
@@ -2621,7 +2649,45 @@ public sealed class SelfHostedActRuntime : IDisposable
            ActPlayerIdentityResolver.Resolve(identities, victim) is not null;
 
     private void OnZoneChangedForHost(uint territoryId, string zoneName)
-        => ZoneChanged?.Invoke(territoryId, zoneName);
+    {
+        RememberOverlayZoneName(territoryId, zoneName);
+        ZoneChanged?.Invoke(territoryId, zoneName);
+    }
+
+    // Overlay data carries a zone by name only, and a name can only be translated through its
+    // territory (the Chinese client has no English names to look it up by). The zone change is
+    // the one moment both are known, so the pair is kept for the names seen this session.
+    private void RememberOverlayZoneName(uint territoryId, string zoneName)
+    {
+        if (localizeZoneName is null || string.IsNullOrWhiteSpace(zoneName))
+        {
+            return;
+        }
+
+        try
+        {
+            overlayZoneNames[zoneName] = localizeZoneName(territoryId, zoneName);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "A zone name could not be localized for overlays; it stays as the parser reported it.");
+        }
+    }
+
+    private string LocalizeOverlayZoneName(string zoneName)
+    {
+        if (overlayZoneNames.TryGetValue(zoneName, out var localized))
+        {
+            return localized;
+        }
+
+        // No zone change has been seen for this name: the parser was started with the
+        // character already standing there. Combat data always belongs to the zone the player
+        // is in, so the current territory names it. The answer is not kept, because during a
+        // zone change the old name and the new territory can meet here for a moment.
+        var territoryId = encounterModeSnapshot().TerritoryId;
+        return territoryId == 0 || localizeZoneName is null ? zoneName : localizeZoneName(territoryId, zoneName);
+    }
 
     private void OnNetworkReceivedForHost(string connection, long epoch, byte[] message)
         => NetworkReceived?.Invoke(connection, epoch, message);

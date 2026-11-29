@@ -498,7 +498,8 @@ public sealed class Plugin : IDalamudPlugin
             () => configuration.ParserScope,
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
-            getGameRegion: () => ResolveGameRegionSelection().EffectiveRegion);
+            getGameRegion: () => ResolveGameRegionSelection().EffectiveRegion,
+            localizeZoneName: zoneNameLocalizer.LocalizeAsAct);
         actRuntime.ConfigureExternalPluginBridges(
             text => hostSupervisor.RequestTts(text, "game-side-act"),
             (action, payload) => hostSupervisor.InvokePluginAction(
