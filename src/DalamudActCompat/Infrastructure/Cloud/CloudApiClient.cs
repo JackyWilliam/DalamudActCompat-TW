@@ -20,7 +20,10 @@ internal sealed record CloudBackupVersion(
     DateTimeOffset CreatedAt,
     long SizeBytes,
     string Sha256,
-    string? ContentId = null);
+    string? ContentId = null,
+    // Game region the version was uploaded from (see CloudBackupRegions); null for versions
+    // stored before the server recorded it.
+    string? GameRegion = null);
 
 internal sealed record CloudAccessStatus(
     bool Banned,
@@ -562,8 +565,10 @@ internal sealed partial class CloudApiClient : IDisposable
         // including downgrades, rather than a separately maintained version string.
         if (typeof(CloudApiClient).Assembly.GetName().Version is { } version)
             request.Headers.Add("X-DACT-Version", version.ToString(4));
-        // Region identifies this independent distribution, regardless of UI language.
-        request.Headers.Add("X-DACT-Region", "TW");
+        // Sent on every request, like the version: the server files uploaded backups under
+        // this region and shows it to support. It is not a credential and grants nothing.
+        if (CloudBackupRegions.Current is { } region)
+            request.Headers.Add("X-DACT-Region", region);
         if (gameVersion is not null)
             request.Headers.Add("X-DACT-Game-Version", gameVersion);
         if (!string.IsNullOrWhiteSpace(token))

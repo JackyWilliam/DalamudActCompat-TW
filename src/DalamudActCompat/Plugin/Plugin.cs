@@ -285,6 +285,10 @@ public sealed class Plugin : IDalamudPlugin
         logger = new PluginLogger(log);
         paths = new PluginPaths(pluginInterface, configuration.ActPluginDirectory);
         paths.EnsureCreated();
+        // The Taiwan build is a separate distribution: its versions are always filed under TW,
+        // whatever region the client reports, and the server has tagged TW uploads by this
+        // header since 2026-12-01.
+        CloudBackupRegions.Provider = () => CloudBackupRegions.Taiwan;
         cloudClient = new CloudClientService(paths);
         friendsController = new FriendsChatController(cloudClient,
             new FriendsLocalStateStore(Path.Combine(paths.ConfigDirectory, "friends-state")));
@@ -5076,6 +5080,9 @@ public sealed class Plugin : IDalamudPlugin
         friendsNotificationSound.Dispose();
         friendsController.Dispose();
         cloudClient.Dispose();
+        // The provider captures this plugin instance; drop it so an unloaded plugin is not
+        // kept alive, and a reload starts from "region unknown" again.
+        CloudBackupRegions.Provider = null;
         cloudOperationCancellation.Dispose();
 
         // A reset owns configuration files until its rollback/commit finishes. Waiting here
