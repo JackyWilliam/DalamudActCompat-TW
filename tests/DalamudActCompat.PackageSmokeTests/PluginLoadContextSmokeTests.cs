@@ -7,10 +7,11 @@ using System.Text;
 
 // Loads the built plugin the way Dalamud's loader does with PreferSharedTypes off: an assembly the
 // plugin's deps.json or folder provides is loaded privately, anything else falls back to the
-// default context. On API 13 (.NET 9) the AI SDK brings System.Text.Json 10 into the plugin while
-// framework assemblies such as System.Net.Http.Json stay bound to the in-box copy, so a JSON type
-// handed across that line names two different types and fails with MissingMethodException. One
-// test process shares a single copy, so only this split context reproduces what the game does.
+// default context. On API 13 (.NET 9) the AI SDK used to bring System.Text.Json 10 into the plugin
+// while framework assemblies such as System.Net.Http.Json stayed bound to the in-box copy, so a JSON
+// type handed across that line named two different types and failed with MissingMethodException.
+// The SDK is gone since CN c49998d; the checks stay so a packaged copy cannot split JSON types again.
+// One test process shares a single copy, so only this split context reproduces what the game does.
 internal static class PluginLoadContextSmokeTests
 {
     internal static async Task RunAsync(string pluginDirectory)
@@ -55,15 +56,19 @@ internal static class PluginLoadContextSmokeTests
                   requestBody?.Contains("\"username\":\"fixture\"", StringComparison.Ordinal) == true,
                 "Cloud sign-in JSON did not round-trip inside a Dalamud-like plugin context.");
 
-            // AI assistant: the Claude client and its System.Text.Json 10 dependency load in the same context.
-            var settingsType = plugin.GetType("DalamudActCompat.Ai.AiSettings", throwOnError: true)!;
-            var settings = Activator.CreateInstance(settingsType)!;
-            var claude = plugin.GetType("DalamudActCompat.Ai.AiClient", throwOnError: true)!
-                .GetMethod("CreateClaudeClient", BindingFlags.Static | BindingFlags.NonPublic)!
-                .Invoke(null, [settings, "fixture-key"]);
-            Check(claude is not null && AssemblyLoadContext.GetLoadContext(claude.GetType().Assembly) == context,
-                "The Anthropic client did not load inside the plugin context.");
-            (claude as IDisposable)?.Dispose();
+            // AI assistant: since CN c49998d the Claude client is DACT's own HTTP code, with no SDK and
+            // no packaged System.Text.Json 10. Check the SDK stays out and the client still builds a
+            // Claude request inside the plugin context.
+            Check(!File.Exists(Path.Combine(pluginDirectory, "Anthropic.dll")),
+                "The removed Anthropic SDK is still packaged.");
+            var aiType = plugin.GetType("DalamudActCompat.Ai.AiClient", throwOnError: true)!;
+            using var claudeRequest = (HttpRequestMessage)aiType
+                .GetMethod("CreateClaudeRequest", BindingFlags.Static | BindingFlags.NonPublic)!
+                .Invoke(null, [HttpMethod.Post, "https://fixture.invalid/v1/messages", "fixture-key", "{\"model\":\"fixture\"}", null])!;
+            Check(AssemblyLoadContext.GetLoadContext(aiType.Assembly) == context &&
+                  claudeRequest.Headers.TryGetValues("x-api-key", out var keys) && keys.Single() == "fixture-key" &&
+                  claudeRequest.Content?.Headers.ContentType?.MediaType == "application/json",
+                "The AI client did not build a Claude request inside the plugin context.");
             (api as IDisposable)?.Dispose();
         }
         finally
