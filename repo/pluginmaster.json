@@ -8,7 +8,7 @@
       "ACT",
       "DACT"
     ],
-    "AssemblyVersion": "1.0.0.11",
+    "AssemblyVersion": "1.0.2.0",
     "TestingAssemblyVersion": null,
     "Description": "台服 API 13 專用測試候選版，預設繁體中文。整合戰鬥統計、Cactbot、HTML 懸浮窗、快捷鍵與 ACT 擴充套件；不包含 Matcha。遊戲內相容性仍待驗收。",
     "Punchline": "台服專用 ACT 相容平台，預設繁體中文。",
@@ -18,11 +18,11 @@
     "DalamudApiLevel": 13,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.0.11/DalamudActCompat-TW-candidate.zip",
-    "DownloadLinkUpdate": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.0.11/DalamudActCompat-TW-candidate.zip",
-    "DownloadLinkTesting": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.0.11/DalamudActCompat-TW-candidate.zip",
-    "LastUpdate": 1795078901,
-    "Changelog": "DACT 1.0.0.11 台服測試候選版：開荒進度的階段不再亂跳——七個絕本都按各自的階段表計數，同場敵人互相換位不再多數階段，舊紀錄自動更正；人多的戰鬥不再嚴重掉幀，同步給 Host 的資料減少約一半；解析範圍預設改為「自動」，戰鬥統計不再被旁人的戰鬥帶著計時；回饋改為獨立視窗、描述框自動換行；橫版榜單可按視窗寬度收窄；隨包 Cactbot 0.37.6；適配仿生石 v0.1.0.0，隨包鯰魚精郵差改為帶呼叫排程器的版本（更新後需確認一次）；缺少 WebView2 Runtime 時提示正確原因。本版尚未在台服遊戲內實機驗證。更新後請完整重啟遊戲。",
+    "DownloadLinkInstall": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.0/DalamudActCompat-TW-candidate.zip",
+    "DownloadLinkUpdate": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.0/DalamudActCompat-TW-candidate.zip",
+    "DownloadLinkTesting": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.0/DalamudActCompat-TW-candidate.zip",
+    "LastUpdate": 1796381551,
+    "Changelog": "DACT 1.0.2.0 台服測試候選版：啟用碼可以在 Discord 私訊 DACT 機器人、輸入 /dact 後點「获取激活码」自助領取（Discord 帳號需註冊滿 30 天），第一次綁定 Discord 要照抄口令「本插件完全免費，小店死個媽」；雲端設定按區服分開；戰鬥統計可以自選文字顏色並描邊；戰鬥紀錄的副本與野外分開計數；懸浮視窗頁顯示 WebSocket 位址；Skyline 等範本懸浮視窗修正；支援仿生石 v0.4.0.0；不再誤報 Host 心跳遺失；安裝包更小。本版尚未在台服遊戲內實機驗證。更新後請完整重啟遊戲。",
     "CanUnloadAsync": true,
     "IconUrl": "https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/src/DalamudActCompat/images/icon.png"
   }
