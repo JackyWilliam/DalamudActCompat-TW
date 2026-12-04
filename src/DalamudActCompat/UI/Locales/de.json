@@ -569,6 +569,7 @@
   "Job: VPR": "Job: VPR",
   "Job: WAR": "Job: WAR",
   "Job: WHM": "Job: WHM",
+  "Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Schreiben Sie dem DACT-Bot auf unserem Discord-Server und führen Sie /dact-code aus, um einen Aktivierungsschlüssel zu erhalten; Ihr Discord-Konto muss mindestens 30 Tage alt sein. Sie können auch der QQ-Gruppe {0} beitreten und den Besitzer fragen.",
   "KO": "KO",
   "KO {0}": "KO {0}",
   "Keep current": "Auf dem Laufenden bleiben",
@@ -2144,7 +2145,6 @@
   "TC": "TC",
   "KR": "KR",
   "No region": "Ohne Region",
-  "Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {0} and ask the owner.": "Schreiben Sie dem DACT-Bot auf unserem Discord-Server, führen Sie /dact aus und klicken Sie auf die erste Schaltfläche (Aktivierungsschlüssel holen); Ihr Discord-Konto muss mindestens 30 Tage alt sein. Sie können auch der QQ-Gruppe {0} beitreten und den Besitzer fragen.",
   "In the direct message, type /dact, choose to link your account, paste the code and type the passphrase shown. DACT continues on its own once you return to the game.": "Geben Sie in der Direktnachricht /dact ein, wählen Sie die Kontoverknüpfung, fügen Sie den Code ein und tippen Sie das angezeigte Passwort ab. Sobald Sie ins Spiel zurückkehren, macht DACT von selbst weiter.",
   "Choose Link account in /dact, paste your code, type the passphrase shown, and submit.": "Wählen Sie in /dact „Konto verknüpfen“, fügen Sie Ihren Code ein, tippen Sie das angezeigte Passwort ab und senden Sie ab.",
   "In the private chat, use /dact and select DACT's command. Choose Link account, paste the code, type the passphrase shown, and submit.": "Tippe im Privatchat /dact und wähle den DACT-Befehl, dann „Konto verknüpfen“, Code einfügen, das angezeigte Passwort abtippen und absenden."
