@@ -52,7 +52,14 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly IPluginLog log;
     private readonly IDataManager dataManager;
     private readonly Func<HostGameRegion> getGameRegion;
+    // The name ACT itself gives the local player; see where the parser is started.
+    internal const string ActSelfName = "YOU";
+
     private readonly Func<string> playerName;
+    private readonly Func<uint?, string, string>? localizeZoneName;
+    // Parser zone name -> the name overlays are shown; filled as zones are entered.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> overlayZoneNames =
+        new(StringComparer.OrdinalIgnoreCase);
     private readonly Func<IReadOnlyList<ActPlayerIdentity>> playerIdentities;
     private readonly Func<ActPlayerPose?> localPlayerPose;
     private readonly IChatGui chatGui;
@@ -75,7 +82,12 @@ public sealed class SelfHostedActRuntime : IDisposable
     private readonly object statisticsLifecycleLock = new();
     private readonly Func<IReadOnlyList<ActPlayerIdentity>> observedPlayerIdentities;
     private IReadOnlyList<ActPlayerIdentity> observedPlayerSnapshot = [];
+    private IReadOnlyList<ActPlayerIdentity>? lastObservedIdentitiesSource;
     private ObservedPlayerCache? observedPlayerCache;
+    private IReadOnlyList<ActPlayerIdentity>? lastDeathTrackedIdentities;
+    private ParserScope lastDeathTrackedScope;
+    private static MethodInfo? cachedResolveOverlayDispatcher;
+    private static MethodInfo? cachedCallOverlayHandler;
     // A live snapshot walks every combatant of the encounter, and a 48-player duty produces
     // several hundred combat actions per second. Rebuilding one per action kept the parser
     // thread inside the locks the game's frame thread takes every frame; alliance raids and
@@ -112,6 +124,9 @@ public sealed class SelfHostedActRuntime : IDisposable
     private IReadOnlyList<ActOverlayTemplate> overlayTemplates = [];
     private IReadOnlyList<OverlayTemplateSource> overlayTemplateSources = [];
     private string? overlayWebSocketUri;
+    // Read by the control center on the draw thread while the lifecycle runs on a worker.
+    private volatile RainbowMage.OverlayPlugin.WebSocket.ServerController? overlayWebSocketServer;
+    private volatile RainbowMage.OverlayPlugin.IPluginConfig? overlayPluginConfig;
     private FileStream? webViewSessionLock;
     private HttpClient? httpClient;
     private Func<string, bool>? externalTtsDispatcher;
@@ -187,8 +202,10 @@ public sealed class SelfHostedActRuntime : IDisposable
         Func<ParserScope>? getParserScope = null,
         Func<IReadOnlyList<ActPlayerIdentity>>? observedPlayerIdentities = null,
         Func<EncounterResetOptions>? getEncounterResetOptions = null,
-        Func<HostGameRegion>? getGameRegion = null)
+        Func<HostGameRegion>? getGameRegion = null,
+        Func<uint?, string, string>? localizeZoneName = null)
     {
+        this.localizeZoneName = localizeZoneName;
         this.pluginInterface = pluginInterface;
         this.log = log;
         this.dataManager = dataManager;
@@ -254,6 +271,30 @@ public sealed class SelfHostedActRuntime : IDisposable
     public bool IsParserRunning => parser is not null;
 
     public bool IsOverlayRunning => overlay is not null;
+
+    // Null while OverlayPlugin is not running: its config is only loaded with it.
+    public OverlayWebSocketEndpoint? OverlayWebSocketEndpoint
+    {
+        get
+        {
+            var config = overlayPluginConfig;
+            var server = overlayWebSocketServer;
+            return config is null || server is null
+                ? null
+                : new OverlayWebSocketEndpoint(config.WSServerIP ?? string.Empty, config.WSServerPort, server.Running);
+        }
+    }
+
+    // Open overlay pages keep the old socket address in their URL. The caller restarts the
+    // overlay through the parser lifecycle afterwards, which also serialises this call.
+    public OverlayWebSocketChange SetOverlayWebSocketEndpoint(string address, int port)
+    {
+        var config = overlayPluginConfig;
+        var server = overlayWebSocketServer;
+        return config is null || server is null
+            ? new OverlayWebSocketChange(OverlayWebSocketChangeStatus.NotRunning)
+            : OverlayWebSocketEndpointSwitch.Apply(server, config, address, port);
+    }
 
     public void ConfigureExternalPluginBridges(
         Func<string, bool> ttsDispatcher,
@@ -436,7 +477,13 @@ public sealed class SelfHostedActRuntime : IDisposable
             }
             else
             {
-                pageUri = BuildTemplateUri(source, new Uri(overlayWebSocketUri));
+                // The claim is made only where the official page can be used, so an overlay
+                // that had to start on the proxy is never recorded as living elsewhere.
+                var socketUri = new Uri(overlayWebSocketUri);
+                pageUri = BuildTemplateUri(
+                    source,
+                    socketUri,
+                    CanLoadOfficialPage(source, socketUri) && settings.ClaimTemplatePageSource());
             }
             clientSize = new Size(template.Width, template.Height);
             windowName = template.Name;
@@ -754,10 +801,25 @@ public sealed class SelfHostedActRuntime : IDisposable
             ParseFilterMode = (int)ParserScopePolicy.ResolveEffectiveScope(getParserScope(), playerIdentities()),
         };
         configuration.Initialize(pluginInterface);
-        configuration.PlayerCharacterName = playerName();
+        // ACT calls the local player "YOU", and overlays find the player's own row by that
+        // name (Skyline's own-row colour, feedback a50f567d). This used to be the character's
+        // name, which is only known once a character is logged in: a normal launch starts the
+        // parser at the title screen and got "YOU", while a parser restarted in game (after an
+        // in-game update, for one) got the name and those overlays lost the row. The name is a
+        // process-wide static, so it is written on every start rather than left alone.
+        configuration.PlayerCharacterName = ActSelfName;
+        // The character's name used to reach OverlayPlugin's first ChangePrimaryPlayer event
+        // through the line above whenever the parser started in game; it still does, directly.
+        RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = playerName;
         try
         {
             var region = (Machina.FFXIV.GameRegion)getGameRegion();
+            // ACT builds for the Chinese client show zone names in Chinese and overlays made
+            // for them print the name as it comes; this parser reports English names. Other
+            // regions, the Taiwan client included, keep the parser's name.
+            RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer =
+                region == Machina.FFXIV.GameRegion.Chinese && localizeZoneName is not null
+                    ? LocalizeOverlayZoneName : null;
             log.Information(
                 $"Starting ACT parser with region={region}, " +
                 $"language={dataManager.Language}.");
@@ -871,6 +933,8 @@ public sealed class SelfHostedActRuntime : IDisposable
             var webSocketUri = server.GetModernUrl("http://localhost/")
                 .Split("OVERLAY_WS=", 2)[1];
             overlayWebSocketUri = webSocketUri;
+            overlayPluginConfig = container.Resolve<RainbowMage.OverlayPlugin.IPluginConfig>();
+            overlayWebSocketServer = server;
             overlayTemplateSources = LoadOverlayTemplateConfig().Overlays;
             var cactbotDirectory = Path.Combine(
                 pluginInterface.ConfigDirectory.FullName,
@@ -968,6 +1032,8 @@ public sealed class SelfHostedActRuntime : IDisposable
                 }
 
                 overlayWebSocketUri = null;
+                overlayWebSocketServer = null;
+                overlayPluginConfig = null;
                 overlayTemplates = [];
                 overlayTemplateSources = [];
                 try
@@ -1010,7 +1076,8 @@ public sealed class SelfHostedActRuntime : IDisposable
         var webSocket = new Uri("ws://127.0.0.1:10501/ws");
         foreach (var source in sources)
         {
-            _ = BuildTemplateUri(source, webSocket);
+            _ = BuildTemplateUri(source, webSocket, officialPage: false);
+            _ = BuildTemplateUri(source, webSocket, officialPage: true);
         }
 
         return sources
@@ -1024,12 +1091,40 @@ public sealed class SelfHostedActRuntime : IDisposable
             .ToArray();
     }
 
-    private static Uri BuildTemplateUri(OverlayTemplateSource template, Uri webSocketUri)
+    internal static Uri ProbeTemplatePageUri(string templateName, Uri webSocketUri, bool officialPage)
+        => BuildTemplateUri(
+            LoadOverlayTemplateConfig().Overlays.First(template => string.Equals(
+                template.Name,
+                templateName,
+                StringComparison.OrdinalIgnoreCase)),
+            webSocketUri,
+            officialPage);
+
+    // Ember's own site opens no socket when it is handed HOST_PORT; the copy on IINACT's proxy
+    // is adapted and does. These templates have no page of their own that works here.
+    private static readonly HashSet<string> ProxyOnlyTemplates = new(StringComparer.OrdinalIgnoreCase)
     {
-        var pageUri = new Uri(
-            webSocketUri.Scheme == "ws" && !string.IsNullOrWhiteSpace(template.PlaintextUri)
-                ? template.PlaintextUri
-                : template.Uri);
+        "Ember Overlay",
+        "Ember Spell Timers",
+    };
+
+    // A template's own https site stands in for IINACT's plaintext proxy wherever it works.
+    // The socket must be on this machine, because WebView2 lets an https page open ws:// to a
+    // loopback address and nowhere else, and the page must be able to connect by itself.
+    private static bool CanLoadOfficialPage(OverlayTemplateSource template, Uri webSocketUri)
+        => webSocketUri.IsLoopback && !ProxyOnlyTemplates.Contains(template.Name);
+
+    private static Uri BuildTemplateUri(
+        OverlayTemplateSource template,
+        Uri webSocketUri,
+        bool officialPage)
+    {
+        // Loading every template through the proxy left Skyline and Ikegami blank: the proxy
+        // serves their scripts in an encoding browsers refuse over plain http.
+        var plaintextProxy = !string.IsNullOrWhiteSpace(template.PlaintextUri) &&
+                             webSocketUri.Scheme == "ws" &&
+                             !(officialPage && CanLoadOfficialPage(template, webSocketUri));
+        var pageUri = new Uri(plaintextProxy ? template.PlaintextUri! : template.Uri);
         if (template.Features.Contains("overlay_ws"))
         {
             return BuildOverlayUri(pageUri, "OVERLAY_WS", webSocketUri.ToString());
@@ -1037,10 +1132,14 @@ public sealed class SelfHostedActRuntime : IDisposable
 
         if (template.Features.Contains("host_port"))
         {
+            // ACTWebSocket addresses end in a slash, and Horizoverlay appends "MiniParse" to
+            // the value as it is: without the slash it asked for ws://host:portMiniParse and
+            // never connected. The other HOST_PORT templates accept either form. Custom
+            // overlays keep the address they have always been given.
             return BuildOverlayUri(
                 pageUri,
                 "HOST_PORT",
-                webSocketUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped));
+                webSocketUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.SafeUnescaped) + "/");
         }
 
         return pageUri;
@@ -1534,6 +1633,8 @@ public sealed class SelfHostedActRuntime : IDisposable
             overlayTemplates = [];
             overlayTemplateSources = [];
             overlayWebSocketUri = null;
+            overlayWebSocketServer = null;
+            overlayPluginConfig = null;
             overlay?.DeInitPlugin();
         }
         finally
@@ -1576,25 +1677,26 @@ public sealed class SelfHostedActRuntime : IDisposable
                         "The real game-side OverlayPlugin dispatcher is not running.");
                 }
 
-                var dispatcherType = typeof(RainbowMage.OverlayPlugin.PluginMain)
-                                         .Assembly
-                                         .GetType(
-                                             "RainbowMage.OverlayPlugin.EventDispatcher",
-                                             throwOnError: true)!
-                                     ?? throw new TypeLoadException(
-                                         "RainbowMage.OverlayPlugin.EventDispatcher");
-                var resolve = container.GetType()
-                                  .GetMethods(BindingFlags.Instance | BindingFlags.Public)
-                                  .Single(method =>
-                                      method.Name == "Resolve" &&
-                                      method.IsGenericMethodDefinition &&
-                                      method.GetGenericArguments().Length == 1 &&
-                                      method.GetParameters().Length == 0)
-                                  .MakeGenericMethod(dispatcherType);
-                var dispatcher = resolve.Invoke(container, null)
-                                 ?? throw new InvalidOperationException(
-                                     "OverlayPlugin EventDispatcher resolution returned null.");
-                var callHandler = dispatcherType.GetMethod(
+                var resolve = cachedResolveOverlayDispatcher;
+                var callHandler = cachedCallOverlayHandler;
+                if (resolve is null || callHandler is null)
+                {
+                    var dispatcherType = typeof(RainbowMage.OverlayPlugin.PluginMain)
+                                             .Assembly
+                                             .GetType(
+                                                 "RainbowMage.OverlayPlugin.EventDispatcher",
+                                                 throwOnError: true)!
+                                         ?? throw new TypeLoadException(
+                                             "RainbowMage.OverlayPlugin.EventDispatcher");
+                    resolve = container.GetType()
+                        .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+                        .Single(method =>
+                            method.Name == "Resolve" &&
+                            method.IsGenericMethodDefinition &&
+                            method.GetGenericArguments().Length == 1 &&
+                            method.GetParameters().Length == 0)
+                        .MakeGenericMethod(dispatcherType);
+                    callHandler = dispatcherType.GetMethod(
                                       "CallHandler",
                                       BindingFlags.Instance | BindingFlags.Public,
                                       binder: null,
@@ -1603,6 +1705,12 @@ public sealed class SelfHostedActRuntime : IDisposable
                                   ?? throw new MissingMethodException(
                                       dispatcherType.FullName,
                                       "CallHandler");
+                    cachedResolveOverlayDispatcher = resolve;
+                    cachedCallOverlayHandler = callHandler;
+                }
+                var dispatcher = resolve.Invoke(container, null)
+                                 ?? throw new InvalidOperationException(
+                                     "OverlayPlugin EventDispatcher resolution returned null.");
                 var response = callHandler.Invoke(dispatcher, [request]) as JToken;
                 var serialized = response?.ToString(Newtonsoft.Json.Formatting.None);
                 if (serialized is not null && Encoding.UTF8.GetByteCount(serialized) > 900_000)
@@ -1767,6 +1875,10 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         parser = null;
+        // The lookup is a static that points back at this runtime; a stopped parser has no
+        // overlay data to translate.
+        RainbowMage.OverlayPlugin.OverlayZoneNames.Localizer = null;
+        RainbowMage.OverlayPlugin.OverlayPrimaryPlayer.NameProvider = null;
         framework.Update -= OnFrameworkUpdate;
         try
         {
@@ -1794,6 +1906,7 @@ public sealed class SelfHostedActRuntime : IDisposable
         }
 
         gameStateProvider.Clear();
+        lastObservedIdentitiesSource = null;
         Volatile.Write(ref observedPlayerSnapshot, []);
         lock (encounterSync)
         {
@@ -1818,6 +1931,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             lastRelevantCombatAction = default;
             transitionStateDirty = false;
             lastKnownDead.Clear();
+            lastDeathTrackedIdentities = null;
             observedDeaths.Clear();
             ResetChatEncounterUnsafe();
         }
@@ -2045,6 +2159,7 @@ public sealed class SelfHostedActRuntime : IDisposable
             if (activeEncounter is null)
             {
                 lastKnownDead.Clear();
+                lastDeathTrackedIdentities = null;
                 observedDeaths.Clear();
             }
             chatEncounterId = Guid.NewGuid();
@@ -2114,7 +2229,14 @@ public sealed class SelfHostedActRuntime : IDisposable
     internal void UpdateFrameworkState(DateTimeOffset? frameTime)
     {
         var identities = playerIdentities();
-        Volatile.Write(ref observedPlayerSnapshot, observedPlayerIdentities().ToArray());
+        var observed = observedPlayerIdentities();
+        if (!ReferenceEquals(observed, lastObservedIdentitiesSource))
+        {
+            Volatile.Write(
+                ref observedPlayerSnapshot,
+                observed.Count == 0 ? [] : observed.ToArray());
+            lastObservedIdentitiesSource = observed;
+        }
         var gameState = encounterModeSnapshot();
         var inCombat = gameState.InCombat;
         var combatChanged = frameworkInCombat != inCombat;
@@ -2131,6 +2253,8 @@ public sealed class SelfHostedActRuntime : IDisposable
             inCombat);
         // Auto and the supplemental paths use the same current roster. ACT only
         // receives a native mode (0..3), including on joins, leaves and restores.
+        // Sent every frame on purpose: the wrapper already returns early when the
+        // mode is unchanged, and resending undoes any write made behind our back.
         parser?.SetParseFilterMode((FFXIV_ACT_Plugin.Config.ParseFilterMode)
             ParserScopePolicy.ResolveEffectiveScope(getParserScope(), identities));
         TrackPlayerDeaths(identities);
@@ -2182,6 +2306,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         identities);
                     ResetChatEncounterUnsafe();
                     lastKnownDead.Clear();
+                    lastDeathTrackedIdentities = null;
                     observedDeaths.Clear();
                 }
             }
@@ -2563,7 +2688,45 @@ public sealed class SelfHostedActRuntime : IDisposable
            ActPlayerIdentityResolver.Resolve(identities, victim) is not null;
 
     private void OnZoneChangedForHost(uint territoryId, string zoneName)
-        => ZoneChanged?.Invoke(territoryId, zoneName);
+    {
+        RememberOverlayZoneName(territoryId, zoneName);
+        ZoneChanged?.Invoke(territoryId, zoneName);
+    }
+
+    // Overlay data carries a zone by name only, and a name can only be translated through its
+    // territory (the Chinese client has no English names to look it up by). The zone change is
+    // the one moment both are known, so the pair is kept for the names seen this session.
+    private void RememberOverlayZoneName(uint territoryId, string zoneName)
+    {
+        if (localizeZoneName is null || string.IsNullOrWhiteSpace(zoneName))
+        {
+            return;
+        }
+
+        try
+        {
+            overlayZoneNames[zoneName] = localizeZoneName(territoryId, zoneName);
+        }
+        catch (Exception ex)
+        {
+            log.Warning(ex, "A zone name could not be localized for overlays; it stays as the parser reported it.");
+        }
+    }
+
+    private string LocalizeOverlayZoneName(string zoneName)
+    {
+        if (overlayZoneNames.TryGetValue(zoneName, out var localized))
+        {
+            return localized;
+        }
+
+        // No zone change has been seen for this name: the parser was started with the
+        // character already standing there. Combat data always belongs to the zone the player
+        // is in, so the current territory names it. The answer is not kept, because during a
+        // zone change the old name and the new territory can meet here for a moment.
+        var territoryId = encounterModeSnapshot().TerritoryId;
+        return territoryId == 0 || localizeZoneName is null ? zoneName : localizeZoneName(territoryId, zoneName);
+    }
 
     private void OnNetworkReceivedForHost(string connection, long epoch, byte[] message)
         => NetworkReceived?.Invoke(connection, epoch, message);
@@ -2644,6 +2807,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         if (!continuesChatEncounter)
                         {
                             lastKnownDead.Clear();
+                            lastDeathTrackedIdentities = null;
                             observedDeaths.Clear();
                         }
                     }
@@ -2848,6 +3012,7 @@ public sealed class SelfHostedActRuntime : IDisposable
                         livePublishPending = false;
                         nextLivePublishAt = default;
                         lastKnownDead.Clear();
+                        lastDeathTrackedIdentities = null;
                         observedDeaths.Clear();
                         ResetChatEncounterUnsafe();
                     }
@@ -3438,10 +3603,20 @@ public sealed class SelfHostedActRuntime : IDisposable
                 return;
             }
 
+            var scope = getParserScope();
+            if (ReferenceEquals(identities, lastDeathTrackedIdentities) &&
+                scope == lastDeathTrackedScope)
+            {
+                return;
+            }
+
+            lastDeathTrackedIdentities = identities;
+            lastDeathTrackedScope = scope;
+
             var changed = false;
             foreach (var identity in identities)
             {
-                if (!ParserScopePolicy.Includes(getParserScope(), identity, identities)) continue;
+                if (!ParserScopePolicy.Includes(scope, identity, identities)) continue;
                 var name = identity.DisplayName;
                 if (!lastKnownDead.TryGetValue(name, out var wasDead))
                 {

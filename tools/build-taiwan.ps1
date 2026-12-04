@@ -37,7 +37,8 @@ try {
     # Release artifacts must not retain local source/PDB paths in nested vendor builds.
     & dotnet build DalamudActCompat.slnx -c Release "-p:DalamudLibPath=$refs" -p:ShouldUnsetParentConfigurationAndPlatform=false -p:DebugType=none -p:DebugSymbols=false
     if ($LASTEXITCODE -ne 0) { throw 'Taiwan solution build failed.' }
-    $tfm = 'net9.0-windows10.0.17763.0'
+    # Main projects target plain net9.0-windows since the WinRT toolkit was dropped (CN c49998d).
+    $tfm = 'net9.0-windows'
     if (-not $SkipTests) {
         $checks = @(
             @('tests/DalamudActCompat.ScannerSmokeTests/bin/Release/net9.0-windows/DalamudActCompat.ScannerSmokeTests.exe'),

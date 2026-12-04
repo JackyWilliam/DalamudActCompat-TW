@@ -96,18 +96,26 @@ public sealed class RoleSplitMeterWindow : Window
         }
     }
 
+    private string? windowTitleLanguage;
+
     public override bool DrawConditions()
     {
-        WindowName = text.Get(
-            group == RoleSplitGroup.Healer
-                ? "治疗 HPS 榜###DalamudActCompatRoleSplitHealerMeter"
-                : "D / T 伤害榜###DalamudActCompatRoleSplitDamageMeter",
-            group == RoleSplitGroup.Healer
-                ? "Healer HPS###DalamudActCompatRoleSplitHealerMeter"
-                : "D / T Damage###DalamudActCompatRoleSplitDamageMeter");
         if (!configuration.Meter.IsVisible || !configuration.Meter.RoleSplitWindow.IsEnabled)
         {
             return false;
+        }
+
+        var lang = text.Language;
+        if (windowTitleLanguage != lang)
+        {
+            windowTitleLanguage = lang;
+            WindowName = text.Get(
+                group == RoleSplitGroup.Healer
+                    ? "治疗 HPS 榜###DalamudActCompatRoleSplitHealerMeter"
+                    : "D / T 伤害榜###DalamudActCompatRoleSplitDamageMeter",
+                group == RoleSplitGroup.Healer
+                    ? "Healer HPS###DalamudActCompatRoleSplitHealerMeter"
+                    : "D / T Damage###DalamudActCompatRoleSplitDamageMeter");
         }
 
         var now = Environment.TickCount64;
@@ -178,7 +186,8 @@ public sealed class RoleSplitMeterWindow : Window
     public override void PostDraw()
     {
         ImGui.PopStyleVar(3);
-        ImGui.PopStyleColor(5);
+        ImGui.PopStyleColor(3);
+        MeterBackground.PopText();
     }
 
     public override void Draw()
@@ -448,7 +457,7 @@ public sealed class RoleSplitMeterWindow : Window
     {
         if (rows.Count == 0)
         {
-            ImGui.TextDisabled(text.Get("暂无玩家", "No players"));
+            MeterBackground.DrawText(MeterBackground.DisabledText, text.Get("暂无玩家", "No players"));
             return false;
         }
 
@@ -484,6 +493,8 @@ public sealed class RoleSplitMeterWindow : Window
                 BackgroundOpacity = Profile.BackgroundOpacity,
                 DataBarOpacity = Profile.DataBarOpacity,
                 BackgroundColor = Profile.BackgroundColor,
+                TextColor = Profile.TextColor,
+                TextOutline = Profile.TextOutline,
                 FontScale = Profile.FontScale,
                 SortMode = useHealing ? MeterSortMode.Hps : MeterSortMode.Dps,
                 DpsSortMetric = Profile.DpsSortMetric,

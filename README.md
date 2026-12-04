@@ -47,15 +47,19 @@ Dalamud ACT Compat（簡稱 DACT）把 `FFXIV_ACT_Plugin`、`OverlayPlugin` 和�
 https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/repo/pluginmaster.json
 ```
 
-接著輸入 `/xlplugins`，重新整理後搜尋 **DACT (TW)** 並安裝。此網址也用於後續更新；目前提供 **1.0.0.11 測試候選版**，預設繁體中文，不包含 Matcha，台服遊戲內驗收仍待完成。
+接著輸入 `/xlplugins`，重新整理後搜尋 **DACT (TW)** 並安裝。此網址也用於後續更新；目前提供 **1.0.2.0 測試候選版**，預設繁體中文，不包含 Matcha，台服遊戲內驗收仍待完成。
 
-也可從 [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.0.11) 取得完整候選包，或執行 `tools/build-taiwan.ps1` 自行構建。此訂閱僅適用於鎖定的台服 API 13 客戶端，不與國服訂閱混用。
+也可從 [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.2.0) 取得完整候選包，或執行 `tools/build-taiwan.ps1` 自行構建。此訂閱僅適用於鎖定的台服 API 13 客戶端，不與國服訂閱混用。
 
 測試前請閱讀[台服構建說明](docs/taiwan-build.md)。歷史國服版本修復工具不適用於此台服構建。
 
 ### 2. 獲取一次性啟用碼
 
-註冊 DACT 帳號需要一次性啟用碼。請加入 QQ 群 **1098561701**，或加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，聯絡群主或頻道主獲取。
+註冊 DACT 帳號需要一次性啟用碼，可以自助領取：加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，在右側成員列表的 Bot 分組找到 DACT 並私訊，輸入 `/dact` 後點第一個按鈕「获取激活码」。領碼需要 Discord 帳號註冊滿 30 天；每個 Discord 只能用領來的碼註冊一個帳號，而且這個帳號之後只能綁定領碼的那個 Discord，所以領來的碼轉給別人也用不了。
+
+達不到條件的，可以加入 QQ 群 **1098561701** 找群主領取，或向已有帳號的朋友要邀請碼。
+
+首次登入時需要在 Discord 綁定帳號，綁定視窗要求照抄口令「本插件完全免費，小店死個媽」（簡體「本插件完全免费，小店死个妈」或英文 `DACT is free, resellers go to hell` 也可以），標點和空格不影響。
 
 > 啟用碼使用後即失效，請勿把收到的啟用碼釋出到 Issue 或其他公開位置。
 

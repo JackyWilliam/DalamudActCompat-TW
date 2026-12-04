@@ -304,6 +304,7 @@ public sealed class MeterSettings
         return changed;
     }
 
+    [JsonIgnore]
     public MeterWindowKind ActiveWindowKind
         => HorizontalWindow.IsEnabled
             ? MeterWindowKind.Horizontal
@@ -311,6 +312,7 @@ public sealed class MeterSettings
                 ? MeterWindowKind.RoleSplit
                 : MeterWindowKind.Classic;
 
+    [JsonIgnore]
     public MeterWindowProfile ActiveWindowProfile
         => ActiveWindowKind switch
         {
@@ -557,6 +559,8 @@ public sealed class MeterSettings
         destination.BackgroundOpacity = source.BackgroundOpacity;
         destination.DataBarOpacity = source.DataBarOpacity;
         destination.BackgroundColor = source.BackgroundColor;
+        destination.TextColor = source.TextColor;
+        destination.TextOutline = source.TextOutline;
         destination.ItemWidth = source.ItemWidth;
         destination.SortMode = source.SortMode;
         destination.DpsSortMetric = source.DpsSortMetric;

@@ -2,6 +2,7 @@ using Dalamud.Configuration;
 using DalamudActCompat.ActRuntime;
 using DalamudActCompat.Meter;
 using DalamudActCompat.Compatibility.PluginHost;
+using DalamudActCompat.Encounters;
 using DalamudActCompat.Fflogs;
 using Newtonsoft.Json;
 using DalamudActCompat.UI;
@@ -32,6 +33,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
 
     public int HistoryLimit { get; set; } = 20;
 
+    // The 近期战斗 list reopens on the kind of fights the player last chose to look at.
+    public HistoryFilter HistoryFilter { get; set; } = HistoryFilter.All;
+
     public string LogDirectory { get; set; } = string.Empty;
 
     public string ActPluginDirectory { get; set; } = string.Empty;
@@ -57,6 +61,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     public bool FriendNotificationsEnabled { get; set; } = true;
     public bool FriendNotificationSoundEnabled { get; set; } = true;
     public int FriendNotificationSound { get; set; }
+    // Percent of the sound file's own level. 100 is what every install heard before the setting
+    // existed, so files without the field keep their loudness.
+    public int FriendNotificationSoundVolume { get; set; } = 100;
     public bool FriendNotificationsOnRight { get; set; }
     public int FriendNotificationBackgroundTransparency { get; set; } = 25;
 
@@ -396,6 +403,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         AutoCloudSyncEnabled = true;
         SuppressFoxTtsProPrompt = false;
         HistoryLimit = 20;
+        HistoryFilter = HistoryFilter.All;
         LogDirectory = defaultLogDirectory;
         ActPluginDirectory = string.Empty;
         // Reset must match a fresh installation of this regional build, including cloud default detection.
@@ -443,6 +451,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
         AutoCloudSyncEnabled = snapshot.AutoCloudSyncEnabled;
         SuppressFoxTtsProPrompt = snapshot.SuppressFoxTtsProPrompt;
         HistoryLimit = snapshot.HistoryLimit;
+        HistoryFilter = snapshot.HistoryFilter;
         LogDirectory = snapshot.LogDirectory;
         ActPluginDirectory = snapshot.ActPluginDirectory;
         UiLanguage = snapshot.UiLanguage;
