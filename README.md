@@ -55,7 +55,11 @@ https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/repo/plu
 
 ### 2. 獲取一次性啟用碼
 
-註冊 DACT 帳號需要一次性啟用碼。請加入 QQ 群 **1098561701**，或加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，聯絡群主或頻道主獲取。
+註冊 DACT 帳號需要一次性啟用碼，可以自助領取：加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，在右側成員列表的 Bot 分組找到 DACT 並私訊，輸入 `/dact` 後點第一個按鈕「获取激活码」。領碼需要 Discord 帳號註冊滿 30 天；每個 Discord 只能用領來的碼註冊一個帳號，而且這個帳號之後只能綁定領碼的那個 Discord，所以領來的碼轉給別人也用不了。
+
+達不到條件的，可以加入 QQ 群 **1098561701** 找群主領取，或向已有帳號的朋友要邀請碼。
+
+首次登入時需要在 Discord 綁定帳號，綁定視窗要求照抄口令「本插件完全免費，小店死個媽」（簡體「本插件完全免费，小店死个妈」或英文 `DACT is free, resellers go to hell` 也可以），標點和空格不影響。
 
 > 啟用碼使用後即失效，請勿把收到的啟用碼釋出到 Issue 或其他公開位置。
 
