@@ -51,20 +51,28 @@ internal static class CloudBackupRegionSmokeTests
             using var http = new HttpClient(handler) { BaseAddress = new Uri("https://cloud.invalid/") };
             using var api = new CloudApiClient(http);
             var listed = await api.ListBackupsAsync("fixture-token", default);
-            Check(handler.LastRegion == "CN" && listed.Count == 2 &&
+#if DACT_TAIWAN
+            // The Taiwan build always reports TW, whatever the provider says (CloudClientIdentitySmokeTests).
+            const string expectedCn = "TW", expectedGlobal = "TW";
+            const string? expectedUnknown = "TW";
+#else
+            const string expectedCn = "CN", expectedGlobal = "GLOBAL";
+            const string? expectedUnknown = null;
+#endif
+            Check(handler.LastRegion == expectedCn && listed.Count == 2 &&
                   listed[0].GameRegion == "GLOBAL" && listed[1].GameRegion is null,
                 "The region header was not sent or the listed region was not read.");
 
             CloudBackupRegions.Provider = () => CloudBackupRegions.Global;
             await api.ListBackupsAsync("fixture-token", default);
-            Check(handler.LastRegion == "GLOBAL", "The international client did not report GLOBAL.");
+            Check(handler.LastRegion == expectedGlobal, "The international client did not report GLOBAL.");
 
             // Unknown, malformed or failing detection sends no region instead of a wrong one.
             foreach (var broken in new Func<string?>[] { () => null, () => "MARS", () => throw new InvalidOperationException("not ready") })
             {
                 CloudBackupRegions.Provider = broken;
                 await api.ListBackupsAsync("fixture-token", default);
-                Check(handler.LastRegion is null && CloudBackupRegions.Current is null,
+                Check(handler.LastRegion == expectedUnknown && CloudBackupRegions.Current is null,
                     "An unknown or failing region detection still sent a region.");
             }
             Console.WriteLine("Cloud backup regions: per-region visibility, unchanged check, untagged versions and the region header passed.");

@@ -567,8 +567,14 @@ internal sealed partial class CloudApiClient : IDisposable
             request.Headers.Add("X-DACT-Version", version.ToString(4));
         // Sent on every request, like the version: the server files uploaded backups under
         // this region and shows it to support. It is not a credential and grants nothing.
+#if DACT_TAIWAN
+        // The Taiwan build identifies its own distribution on every request, before the
+        // plugin has installed a region provider too, regardless of the UI language.
+        request.Headers.Add("X-DACT-Region", CloudBackupRegions.Taiwan);
+#else
         if (CloudBackupRegions.Current is { } region)
             request.Headers.Add("X-DACT-Region", region);
+#endif
         if (gameVersion is not null)
             request.Headers.Add("X-DACT-Game-Version", gameVersion);
         if (!string.IsNullOrWhiteSpace(token))
