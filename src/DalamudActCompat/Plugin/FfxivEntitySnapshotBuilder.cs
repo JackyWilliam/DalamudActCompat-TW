@@ -409,7 +409,12 @@ internal static class FfxivEntitySnapshotBuilder
             previous.CastId != (battleChara?.CastActionId ?? 0) ||
             previous.CastTargetId != ToEntityId(battleChara?.CastTargetObjectId ?? 0) ||
             previous.MaxCastTime != (battleChara?.TotalCastTime ?? 0) ||
+#if DACT_TAIWAN
+            // API 13 has no CurrentDistance; compare the same field the snapshot is built from.
+            previous.EffectiveDistance != gameObject.YalmDistanceX ||
+#else
             previous.EffectiveDistance != gameObject.CurrentDistance ||
+#endif
             previous.Address != gameObject.Address.ToInt64() ||
             previous.OwnerId != gameObject.OwnerId ||
             previous.Type != unchecked((byte)gameObject.ObjectKind) ||
