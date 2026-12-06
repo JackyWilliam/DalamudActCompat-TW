@@ -198,6 +198,11 @@ try
         ValidateDiagnosticReport(testRoot);
         return 0;
     }
+    if (args.Contains("--native-audio-only", StringComparer.Ordinal))
+    {
+        await NativeAudioSmokeTests.RunAsync();
+        return 0;
+    }
     if (args.Contains("--horizontal-meter-native-only", StringComparer.Ordinal))
     {
         HorizontalMeterLayoutSmokeTests.Run();
@@ -477,6 +482,7 @@ try
     Patch757SmokeTests.Run();
     Patch757HotfixSmokeTests.Run();
 #endif
+    await NativeAudioSmokeTests.RunAsync();
     ValidatePluginRepositoryMetadata();
     // Taiwan's own table and packet fixtures run above; the mainland 7.56/7.57
     // tables are intentionally not a dependency of this standalone checkout.

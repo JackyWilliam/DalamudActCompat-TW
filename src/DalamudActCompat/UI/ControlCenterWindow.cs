@@ -493,7 +493,11 @@ public sealed partial class ControlCenterWindow : Window
             // 好友 needs a signed-in account; its sub-page always reopens on the friend list.
             if (selectedPage == Page.Friends && (Friends is null || !cloudSnapshot.CanUseDact)) selectedPage = Page.Overview;
             if (selectedPage != Page.Friends) friendNotificationsPage = false;
-            if (selectedPage != Page.Diagnostics) scenesPage = false;
+            if (selectedPage != Page.Diagnostics)
+            {
+                scenesPage = false;
+                audioPage = false;
+            }
             DrawShell(cloudSnapshot, () =>
             {
                 var hostConfigurationChanged = false;
@@ -2357,6 +2361,7 @@ public sealed partial class ControlCenterWindow : Window
     private bool DrawDiagnostics()
     {
         if (scenesPage) return DrawScenesPage();
+        if (audioPage) return DrawAudioPage();
         var changed = false;
         DactUi.PageHeader(text.Get("设置", "Settings"),
             text.Get("外观、语言、提醒、日志与恢复选项。", "Appearance, language, notifications, logs and recovery options."));
@@ -2382,6 +2387,7 @@ public sealed partial class ControlCenterWindow : Window
             DactUi.EndGrid();
         }
         DrawParserDiagnosticsCard();
+        changed |= DrawAudioRoutingCard();
         changed |= DrawScenePresetCard();
         DrawFactoryResetZone();
         return changed;

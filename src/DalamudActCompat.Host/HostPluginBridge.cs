@@ -320,6 +320,27 @@ public static partial class HostPluginBridge
                 "TTS text exceeds 2000 characters.");
         }
 
+        if (sender is not null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var deadline = now.AddSeconds(2);
+            var correlationId = TriggernometryTtsQueue.Reserve(text, now, deadline);
+            if (sender.Invoke(
+                    HostMessageTypes.CommandRequest,
+                    HostMessagePriority.Control,
+                    new HostCommandRequest(
+                        "silverdasher",
+                        "tts",
+                        new Dictionary<string, string> { ["text"] = text }),
+                    correlationId,
+                    deadline))
+            {
+                return;
+            }
+
+            TriggernometryTtsQueue.Cancel(correlationId);
+        }
+
         var writer = Volatile.Read(ref ttsWriter)
                      ?? throw new InvalidOperationException(
                          "No isolated ACT TTS provider is loaded in the external Host.");
@@ -1246,12 +1267,8 @@ public static partial class HostPluginBridge
             throw new ArgumentOutOfRangeException(nameof(text), "TTS text exceeds 2000 characters.");
         }
 
-        if (Volatile.Read(ref ttsWriter) is null)
-        {
-            throw new InvalidOperationException(
-                "No isolated ACT TTS provider is loaded in the external Host.");
-        }
-
+        // Do not reject when no external FoxTTS provider is loaded in this Host: the game side
+        // can route Triggernometry TTS directly to EdgeTTS.Dalamud or DACT's native WASAPI TTS.
         var now = DateTimeOffset.UtcNow;
         var deadline = now.AddSeconds(2);
         var correlationId = TriggernometryTtsQueue.Reserve(text, now, deadline);
@@ -1644,9 +1661,14 @@ public static partial class HostPluginBridge
             return;
         }
 
+        var outcome = result.Success
+            ? string.Equals(result.Detail, HostMessageTypes.TtsHandledByGameDetail, StringComparison.OrdinalIgnoreCase)
+                ? AuthorizedTtsQueue.AuthorizationOutcome.HandledByGame
+                : AuthorizedTtsQueue.AuthorizationOutcome.SpeakLocally
+            : AuthorizedTtsQueue.AuthorizationOutcome.Denied;
         if (!TriggernometryTtsQueue.Complete(
                 correlationId,
-                result.Success,
+                outcome,
                 DateTimeOffset.UtcNow))
         {
             return;
