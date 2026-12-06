@@ -96,6 +96,7 @@ public sealed partial class ControlCenterWindow
         AddPage("target", "开荒进度", "Progression", Page.History, () => historyTab = 1);
         AddPage("folder", "日志文件", "Log files", Page.History, () => historyTab = 2);
         AddPage("layers", "悬浮窗", "Overlays", Page.Overlays);
+        Setting("layers", "游戏内原生渲染融合", "In-Game Native Overlay Fusion", "悬浮窗 · 渲染融合", "Overlays · Native Fusion", Page.Overlays, "native-overlay-fusion", () => overlayFusionExpanded = true);
         AddPage("plug", "扩展", "Extensions", Page.Extensions);
         if (snapshot.CanUseDact && Friends is not null)
         {

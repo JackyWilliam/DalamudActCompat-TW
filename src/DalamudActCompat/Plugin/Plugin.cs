@@ -137,12 +137,15 @@ public sealed class Plugin : IDalamudPlugin
     private int silverDasherEventsEnabled;
     private int matchaEventsEnabled;
     private readonly PictoActOverlayService pictoActOverlay;
+    private readonly InGameOverlayRenderer inGameOverlayRenderer;
+    private GameUiFusionDecision lastFusionDecision = GameUiFusionDecision.Visible;
     private readonly HtmlOverlayHotkeyService overlayHotkeys;
     private readonly OverlayHotkeyEditor overlayHotkeyEditor;
     private readonly TriggernometryNativeBridgeService triggernometryNativeBridge;
     private readonly IObjectTable objectTable;
     private readonly IPartyList partyList;
     private readonly IPlayerState playerState;
+    private readonly IGameGui gameGui;
     private readonly UltimateClearState ultimateClearState;
     private readonly Channel<HostCommandInvocation> hostCommandQueue =
         Channel.CreateBounded<HostCommandInvocation>(new BoundedChannelOptions(64)
@@ -236,6 +239,7 @@ public sealed class Plugin : IDalamudPlugin
         this.objectTable = objectTable;
         this.partyList = partyList;
         this.playerState = playerState;
+        this.gameGui = gameGui;
         services = new PluginServices(
             pluginInterface,
             commandManager,
@@ -506,7 +510,8 @@ public sealed class Plugin : IDalamudPlugin
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
             getGameRegion: () => ResolveGameRegionSelection().EffectiveRegion,
-            localizeZoneName: zoneNameLocalizer.LocalizeAsAct);
+            localizeZoneName: zoneNameLocalizer.LocalizeAsAct,
+            getGameUiFusionSettings: () => configuration.OverlayFusion);
         nativeAudioManager = new NativeAudioManager(
             () => configuration.Audio,
             new EdgeTtsDalamudClient(pluginInterface, commandManager),
@@ -555,6 +560,8 @@ public sealed class Plugin : IDalamudPlugin
         SkinCatalog.UltimateUnlocked = () => cloudClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
+        inGameOverlayRenderer = new InGameOverlayRenderer(textureProvider, text, SaveConfiguration, log);
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(pluginInterface.UiBuilder, configuration.OverlayFusion);
         var assetDirectory = Path.Combine(
             pluginInterface.AssemblyLocation.Directory!.FullName,
             "Assets");
@@ -811,6 +818,8 @@ public sealed class Plugin : IDalamudPlugin
             return await parserAdapter.SetOverlayWebSocketEndpointAsync(address, port, timeout.Token).ConfigureAwait(false);
         };
         settingsWindow.Paths = paths;
+        settingsWindow.ApplyOverlayFusion = ApplyOverlayFusionSettings;
+        settingsWindow.GetOverlayFusionStatus = FormatOverlayFusionStatus;
         settingsWindow.EncounterHistory = stateStore;
         settingsWindow.JobIcons = jobIcons;
         settingsWindow.LogoLayers = textureProvider.GetFromFile(Path.Combine(assetDirectory, "dact-logo-layers.png"));
@@ -1025,6 +1034,7 @@ public sealed class Plugin : IDalamudPlugin
         cloudClient.BanReceived -= OnCloudBanReceived;
         cloudClient.BanLifted -= OnCloudBanLifted;
         triggernometryNativeBridge.Dispose();
+        inGameOverlayRenderer.Dispose();
         pictoActOverlay.Dispose();
         overlayHotkeys.Dispose();
         settingsWindow.Detach();
@@ -1109,12 +1119,26 @@ public sealed class Plugin : IDalamudPlugin
             windowSystem.Draw();
             return;
         }
+        var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusionSettings);
+        var fusionContext = GameUiFusionPolicy.Capture(
+            services.Condition,
+            services.ClientState,
+            gameGui,
+            services.PluginInterface.UiBuilder);
+        var fusionDecision = GameUiFusionPolicy.Evaluate(fusionSettings, fusionContext);
+        lastFusionDecision = fusionDecision;
+
         if (!configuration.SimplifiedModeEnabled)
         {
             pictoActOverlay.Draw();
+            inGameOverlayRenderer.Draw(
+                actRuntime.GetActiveNativeOverlays(),
+                fusionSettings,
+                fusionDecision.SuppressOverlays);
         }
-        // The full-screen shield prevents clicks leaking into the game while an HTML overlay
-        // is being positioned, but it must not sit above the controls used to finish editing.
+        // The full-screen shield prevents clicks leaking into the game while a legacy WinForms
+        // HTML overlay is being positioned, but native ImGui overlays handle input directly.
         var hasVisibleManagementWindow = settingsWindow.IsOpen ||
                                          statusWindow.IsOpen ||
                                          helpWindow.IsOpen ||
@@ -1127,11 +1151,14 @@ public sealed class Plugin : IDalamudPlugin
                                          simplifiedHomeWindow.IsOpen ||
                                          meterStyleEditorWindow.IsOpen || friendsUi.AnyOpen;
         OverlayEditShield.Draw(
-            actRuntime.HasVisibleEditingOverlay,
+            actRuntime.HasVisibleLegacyEditingOverlay,
             hasVisibleManagementWindow);
         // Never wrap live meters in the skin scope: inherited ChildBg and popup
         // colors otherwise replace translucent meter backgrounds with the skin.
-        meterWindowSystem.Draw();
+        if (!fusionDecision.SuppressMeter)
+        {
+            meterWindowSystem.Draw();
+        }
         // The search shortcut works with DACT closed too, so it is polled here, not in a window.
         if (searchHotkey.Poll(SearchHotkey.GameTextInputActive)) searchWindow.ToggleSearch();
         using var appearanceFrame = DactTheme.PushFrame();
@@ -3086,6 +3113,7 @@ public sealed class Plugin : IDalamudPlugin
                            "Restored DACT configuration JSON is empty.");
         restored.ApplyMigrations();
         configuration.RestoreFrom(restored);
+        actRuntime?.ApplyGameUiFusionSettings();
     }
 
     private async Task<string> FactoryResetCoreAsync(CancellationToken shutdownToken)
@@ -4287,7 +4315,8 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.Meter.CompactMode,
                 installedPlugins,
                 discoveryError,
-                BuildAudioRoutingDiagnosticSummary()));
+                BuildAudioRoutingDiagnosticSummary(),
+                BuildOverlayFusionDiagnosticSummary()));
     }
 
     private void ConfigureBundledPluginPermissions(bool enableFullFunctionality)
@@ -6145,6 +6174,77 @@ public sealed class Plugin : IDalamudPlugin
         StartBackgroundOperation(() => ApplyGameRegionChangeAsync(selection));
     }
 
+    private string FormatOverlayFusionStatus()
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        if (fusion.RenderMode != OverlayRenderMode.NativeInGame)
+        {
+            return string.Empty;
+        }
+
+        var active = inGameOverlayRenderer.ActiveNativeWindowCount;
+        if (lastFusionDecision.Reason == GameUiFusionReason.None)
+        {
+            return text.Format(
+                $"已融合 {active} 个窗口",
+                $"{active} native window(s)");
+        }
+
+        var reason = GameUiFusionPolicy.DescribeReason(lastFusionDecision.Reason, text);
+        return text.Format(
+            $"已融合 {active} 个窗口 · {reason}",
+            $"{active} native window(s) · {reason}");
+    }
+
+    private string BuildOverlayFusionDiagnosticSummary()
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        return $"mode={fusion.RenderMode}; nativeCactbot={fusion.NativeCactbotRaidboss}; " +
+               $"fps={fusion.OffscreenOverlayTargetFps}; activeNativeWindows={inGameOverlayRenderer.ActiveNativeWindowCount}; " +
+               $"activeTextures={inGameOverlayRenderer.ActiveTextureCount}; fusionReason={lastFusionDecision.Reason}";
+    }
+
+    private void ApplyOverlayFusionSettings(bool requiresOverlayRestart)
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        fusion.Normalize();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusion);
+        actRuntime.ApplyGameUiFusionSettings();
+        UpdateHtmlOverlaySuppression(DateTimeOffset.UtcNow, force: true);
+        SaveConfiguration();
+
+        if (!requiresOverlayRestart)
+        {
+            return;
+        }
+
+        logger.Information($"Overlay render mode changed to {fusion.RenderMode}; restarting overlay runtime if running.");
+        var previouslyVisibleOverlays = configuration.OverlayWindows
+            .Where(static pair => pair.Value.IsVisible)
+            .Select(static pair => pair.Key)
+            .ToArray();
+        StartBackgroundOperation(async () =>
+        {
+            if (parserEngine.Status.State == ParserState.Running)
+            {
+                await parserEngine.RestartAsync(CancellationToken.None).ConfigureAwait(false);
+                if (previouslyVisibleOverlays.Length > 0 && Volatile.Read(ref pluginDisposing) == 0)
+                {
+                    await services.Framework.RunOnFrameworkThread(() =>
+                    {
+                        foreach (var overlayName in previouslyVisibleOverlays)
+                        {
+                            if (!configuration.GetOverlayWindowSettings(overlayName).IsVisible)
+                            {
+                                actRuntime.ShowHtmlOverlay(overlayName);
+                            }
+                        }
+                    }).ConfigureAwait(false);
+                }
+            }
+        });
+    }
+
     private async Task ApplyGameRegionChangeAsync(GameRegionSelection requestedSelection)
     {
         if (!IsDactAccessAllowed())
@@ -6262,9 +6362,25 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         nextForegroundCheckAt = now.AddMilliseconds(100);
-        var focusSuppressed = configuration.HideHtmlOverlaysWhenGameUnfocused &&
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusion);
+        // Evaluate GameUiFusionPolicy on Framework.Update as well as DrawCore so cutscene /
+        // GPose / ScrollLock suppression still updates when Dalamud skips Draw().
+        var fusionContext = GameUiFusionPolicy.Capture(
+            services.Condition,
+            services.ClientState,
+            gameGui,
+            services.PluginInterface.UiBuilder);
+        var fusionDecision = GameUiFusionPolicy.Evaluate(fusion, fusionContext);
+        lastFusionDecision = fusionDecision;
+        // Native in-game overlays render inside the game framebuffer and never float over
+        // other desktop apps, so OS foreground focus suppression only applies to legacy WinForms.
+        var focusSuppressed = fusion.RenderMode == OverlayRenderMode.LegacyWinForms &&
+                              configuration.HideHtmlOverlaysWhenGameUnfocused &&
                               !GameForegroundDetector.IsCurrentProcessForeground();
-        var shouldSuppress = configuration.SimplifiedModeEnabled || focusSuppressed;
+        var shouldSuppress = configuration.SimplifiedModeEnabled ||
+                             focusSuppressed ||
+                             fusionDecision.SuppressOverlays;
         if (!force && shouldSuppress == htmlOverlaySuppressionApplied)
         {
             return;

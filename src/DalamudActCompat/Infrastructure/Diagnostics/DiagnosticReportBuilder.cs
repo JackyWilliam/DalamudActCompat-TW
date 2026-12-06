@@ -20,7 +20,8 @@ internal sealed record DiagnosticReportSnapshot(
     bool MeterCompactMode,
     IReadOnlyList<InstalledActPlugin> InstalledPlugins,
     string? PluginDiscoveryError = null,
-    string? AudioRoutingSummary = null);
+    string? AudioRoutingSummary = null,
+    string? OverlayFusionSummary = null);
 
 internal static class DiagnosticReportBuilder
 {
@@ -85,6 +86,10 @@ internal static class DiagnosticReportBuilder
         if (!string.IsNullOrWhiteSpace(snapshot.AudioRoutingSummary))
         {
             report.AppendLine($"Audio routing: {snapshot.AudioRoutingSummary}");
+        }
+        if (!string.IsNullOrWhiteSpace(snapshot.OverlayFusionSummary))
+        {
+            report.AppendLine($"Overlay fusion: {snapshot.OverlayFusionSummary}");
         }
 
         report.AppendLine(
