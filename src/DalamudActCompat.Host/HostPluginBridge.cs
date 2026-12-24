@@ -293,7 +293,8 @@ public static partial class HostPluginBridge
                 // the same 48 bytes (32-byte header plus the 16-byte body LineCEDirector reads).
                 item["cn"] = "0x0302";
                 item["global"] = "0x0302";
-                if (item["globall"] is null || item.Value<int>("globall") <= 0)
+                // Same type guard as cnl: a null or string globall would make Value<int> throw.
+                if (item["globall"]?.Type != JTokenType.Integer || item.Value<int>("globall") <= 0)
                 {
                     item["globall"] = item["cnl"]?.Type == JTokenType.Integer && item.Value<int>("cnl") > 0
                         ? item.Value<int>("cnl")
