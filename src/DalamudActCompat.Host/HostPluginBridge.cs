@@ -275,14 +275,31 @@ public static partial class HostPluginBridge
         foreach (var item in data.OfType<JObject>())
         {
             var name = item.Value<string>("name");
-            if (name is null || !replacements.TryGetValue(name, out var values))
+            if (name is null)
             {
                 continue;
             }
 
-            item["cn"] = values.Chinese;
-            item["global"] = values.Global;
-            found.Add(name);
+            if (replacements.TryGetValue(name, out var values))
+            {
+                item["cn"] = values.Chinese;
+                item["global"] = values.Global;
+                found.Add(name);
+            }
+            else if (string.Equals(name, "CEDirector", StringComparison.Ordinal))
+            {
+                // SilverDasher 0.7+ adds CEDirector. The packaged value belongs to the mainland client;
+                // 770 is the Taiwan 2026.09.14 entry in OverlayPlugin's opcodes.jsonc. The packet is
+                // the same 48 bytes (32-byte header plus the 16-byte body LineCEDirector reads).
+                item["cn"] = "0x0302";
+                item["global"] = "0x0302";
+                if (item["globall"] is null || item.Value<int>("globall") <= 0)
+                {
+                    item["globall"] = item["cnl"]?.Type == JTokenType.Integer && item.Value<int>("cnl") > 0
+                        ? item.Value<int>("cnl")
+                        : 48;
+                }
+            }
         }
 
         if (!found.SetEquals(replacements.Keys))
@@ -291,7 +308,18 @@ public static partial class HostPluginBridge
             return payload;
         }
 
-        root["version"] = "20260914";
+        // Never lower a newer version: SilverDasher downloads its table again whenever the
+        // published version is higher than the local one.
+        const int minVersion = 20260914;
+        if (!int.TryParse(
+                root.Value<string>("version"),
+                CultureInfo.InvariantCulture,
+                out var existingVersion) ||
+            existingVersion < minVersion)
+        {
+            root["version"] = minVersion.ToString(CultureInfo.InvariantCulture);
+        }
+
         return root.ToString(Newtonsoft.Json.Formatting.None);
     }
 
