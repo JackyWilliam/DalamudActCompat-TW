@@ -1,5 +1,6 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.UI.Kit;
 
@@ -243,16 +244,16 @@ public sealed partial class ControlCenterWindow
     private string FeedbackErrorText(Exception? error) => error switch
     {
         InvalidDataException bad => text.Format($"截图 {bad.Message} 不存在或超过 2 MB。", $"Screenshot {bad.Message} is missing or larger than 2 MB."),
-        CloudApiException { StatusCode: System.Net.HttpStatusCode.NotFound } => text.Get("服务器暂不支持反馈，请稍后再试。", "The server does not accept feedback yet; please try again later."),
-        CloudApiException api => text.SystemMessage(api.Message),
-        _ => text.Format($"发送失败：{error?.Message}", $"Sending failed: {error?.Message}"),
+        AccountRequestException { Code: AccountProtocol.ErrorUnsupported } => text.Get("服务器暂不支持反馈，请稍后再试。", "The server does not accept feedback yet; please try again later."),
+        AccountRequestException { Code: AccountProtocol.ErrorRefused } refused => text.SystemMessage(refused.Message),
+        _ => text.Format($"发送失败：{text.SystemMessage(error?.Message ?? "")}", $"Sending failed: {text.SystemMessage(error?.Message ?? "")}"),
     };
 
     // 我的反馈 row in 解析器与诊断 (Figma 设置).
     private void DrawMyFeedbackRow()
     {
-        var s = DactUi.S;
         var label = text.Get("我的反馈", "My feedback");
+        DactUi.SameLineIfFits(DactUi.ButtonWidth(label, icon: "feedback"));
         if (DactUi.Button(label + "##my-feedback", icon: "feedback"))
         {
             myFeedbackRequested = true;
@@ -261,17 +262,17 @@ public sealed partial class ControlCenterWindow
         // 让 AI 诊断 joins the row only while the assistant is on and connected.
         if (AiConfig.Ready)
         {
-            ImGui.SameLine(0, 8 * s);
-            if (DactUi.Button(text.Get("让 AI 诊断", "Ask AI to diagnose") + "##settings-ai-diagnose", icon: "sparkle"))
+            var diagnoseLabel = text.Get("让 AI 诊断", "Ask AI to diagnose");
+            DactUi.SameLineIfFits(DactUi.ButtonWidth(diagnoseLabel, icon: "sparkle"));
+            if (DactUi.Button(diagnoseLabel + "##settings-ai-diagnose", icon: "sparkle"))
             {
                 OpenAi();
                 aiTab = 0;
             }
         }
-        ImGui.SameLine(0, 10 * s);
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + 7 * s);
-        DactUi.Wrapped(feedbackSentNotice ?? text.Get("开发者的回复也会出现在 好友 ·「官方通知」。", "Replies also appear in Friends · DACT announcements."),
-            DactUi.HintColor, DactFonts.Small, ImGui.GetContentRegionAvail().X);
+        // Under the buttons, not beside them: the card is half the page wide, which leaves room for
+        // only a few characters per line there.
+        DactUi.Hint(feedbackSentNotice ?? text.Get("开发者的回复也会出现在 好友 ·「官方通知」。", "Replies also appear in Friends · DACT announcements."));
     }
 
     private void DrawMyFeedbackDialog()

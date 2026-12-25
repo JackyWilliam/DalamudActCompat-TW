@@ -275,14 +275,32 @@ public static partial class HostPluginBridge
         foreach (var item in data.OfType<JObject>())
         {
             var name = item.Value<string>("name");
-            if (name is null || !replacements.TryGetValue(name, out var values))
+            if (name is null)
             {
                 continue;
             }
 
-            item["cn"] = values.Chinese;
-            item["global"] = values.Global;
-            found.Add(name);
+            if (replacements.TryGetValue(name, out var values))
+            {
+                item["cn"] = values.Chinese;
+                item["global"] = values.Global;
+                found.Add(name);
+            }
+            else if (string.Equals(name, "CEDirector", StringComparison.Ordinal))
+            {
+                // SilverDasher 0.7+ adds CEDirector. The packaged value belongs to the mainland client;
+                // 770 is the Taiwan 2026.09.14 entry in OverlayPlugin's opcodes.jsonc. The packet is
+                // the same 48 bytes (32-byte header plus the 16-byte body LineCEDirector reads).
+                item["cn"] = "0x0302";
+                item["global"] = "0x0302";
+                // Same type guard as cnl: a null or string globall would make Value<int> throw.
+                if (item["globall"]?.Type != JTokenType.Integer || item.Value<int>("globall") <= 0)
+                {
+                    item["globall"] = item["cnl"]?.Type == JTokenType.Integer && item.Value<int>("cnl") > 0
+                        ? item.Value<int>("cnl")
+                        : 48;
+                }
+            }
         }
 
         if (!found.SetEquals(replacements.Keys))
@@ -291,7 +309,18 @@ public static partial class HostPluginBridge
             return payload;
         }
 
-        root["version"] = "20260914";
+        // Never lower a newer version: SilverDasher downloads its table again whenever the
+        // published version is higher than the local one.
+        const int minVersion = 20260914;
+        if (!int.TryParse(
+                root.Value<string>("version"),
+                CultureInfo.InvariantCulture,
+                out var existingVersion) ||
+            existingVersion < minVersion)
+        {
+            root["version"] = minVersion.ToString(CultureInfo.InvariantCulture);
+        }
+
         return root.ToString(Newtonsoft.Json.Formatting.None);
     }
 
@@ -318,6 +347,27 @@ public static partial class HostPluginBridge
             throw new ArgumentOutOfRangeException(
                 nameof(text),
                 "TTS text exceeds 2000 characters.");
+        }
+
+        if (sender is not null)
+        {
+            var now = DateTimeOffset.UtcNow;
+            var deadline = now.AddSeconds(2);
+            var correlationId = TriggernometryTtsQueue.Reserve(text, now, deadline);
+            if (sender.Invoke(
+                    HostMessageTypes.CommandRequest,
+                    HostMessagePriority.Control,
+                    new HostCommandRequest(
+                        "silverdasher",
+                        "tts",
+                        new Dictionary<string, string> { ["text"] = text }),
+                    correlationId,
+                    deadline))
+            {
+                return;
+            }
+
+            TriggernometryTtsQueue.Cancel(correlationId);
         }
 
         var writer = Volatile.Read(ref ttsWriter)
@@ -722,11 +772,12 @@ public static partial class HostPluginBridge
             subscription.PublishZone(zone.TerritoryId, zone.ZoneName);
         }
 
-        if (IsAllowed("silverdasher", "NativeGameMemory") &&
-            FfxivRepositoryInstance.GetGameProcessForAuthorizedBridge() is { } process)
-        {
-            subscription.PublishProcess(process);
-        }
+        // Do not replay ProcessChanged here: SilverDasher.InitPlugin already obtains the
+        // registered game process via Primal.Init -> GetSilverDasherGameProcess and starts
+        // StartLoop(false). Firing ProcessChanged immediately afterward triggers
+        // Negotiator.ProcessChanged -> RestartLoop(false), which toggles Keeper.RUNNING and
+        // spawns a second delayed StartLoop task that duplicates startup requests and can
+        // race with in-flight StartLoop/Auth/Messager tasks.
     }
 
     public static bool IsPostNamazuNativeRuntimeAllowed()
@@ -1246,12 +1297,8 @@ public static partial class HostPluginBridge
             throw new ArgumentOutOfRangeException(nameof(text), "TTS text exceeds 2000 characters.");
         }
 
-        if (Volatile.Read(ref ttsWriter) is null)
-        {
-            throw new InvalidOperationException(
-                "No isolated ACT TTS provider is loaded in the external Host.");
-        }
-
+        // Do not reject when no external FoxTTS provider is loaded in this Host: the game side
+        // can route Triggernometry TTS directly to EdgeTTS.Dalamud or DACT's native WASAPI TTS.
         var now = DateTimeOffset.UtcNow;
         var deadline = now.AddSeconds(2);
         var correlationId = TriggernometryTtsQueue.Reserve(text, now, deadline);
@@ -1644,9 +1691,14 @@ public static partial class HostPluginBridge
             return;
         }
 
+        var outcome = result.Success
+            ? string.Equals(result.Detail, HostMessageTypes.TtsHandledByGameDetail, StringComparison.OrdinalIgnoreCase)
+                ? AuthorizedTtsQueue.AuthorizationOutcome.HandledByGame
+                : AuthorizedTtsQueue.AuthorizationOutcome.SpeakLocally
+            : AuthorizedTtsQueue.AuthorizationOutcome.Denied;
         if (!TriggernometryTtsQueue.Complete(
                 correlationId,
-                result.Success,
+                outcome,
                 DateTimeOffset.UtcNow))
         {
             return;

@@ -80,11 +80,11 @@ is enabled after installation and starts last in its own dedicated Host process.
     release, and the build keeps the version number the source declares.
   - Redistribution is authorized by the author; the upstream repository does
     not declare an SPDX license.
-- SilverDasher 0.6.0.4
+- SilverDasher 0.7.0.1
   - Author/copyright: The Players / SilverDasher
   - Support: QQ group `582145824`
   - Project: <https://www.ffcafe.cn/act/>
-  - Complete package SHA-256: `8D73B14AF27CC4781DDF09B7926C5D99A11CD5B8A02B94FD90430ACF38371866`
+  - Complete package SHA-256: `B51C8D09789D30AB38A44137B476B08413A9761CE21C728A2B92F03961D5C553`
   - Entry DLL SHA-256: `A3F356743A438B49CC0796858CA3B127E79DE90E4D7E960177EBDA50A8568CF8`
   - The supplied package contains no license file. Redistribution of this
     bundled version was authorized by the upstream maintainer through direct
@@ -120,6 +120,11 @@ PostNamazu's mixed-mode GreyMagic native image while replacing one obsolete
 <https://github.com/0xd4d/dnlib>. Its license text is included under
 `LICENSES/dnlib-MIT.txt`.
 
+The built-in Edge Neural TTS v2 `Sec-MS-GEC` handshake hash in
+`src/DalamudActCompat/Audio/NativeEdgeTtsSynthesizer.cs` adapts protocol logic
+from [AtmoOmen/EdgeTTS](https://github.com/AtmoOmen/EdgeTTS), licensed under
+MIT. Its license text is included under `LICENSES/EdgeTTS-MIT.txt`.
+
 The release archive also contains 96 FINAL FANTASY XIV class/job icon PNGs,
 used non-commercially as combat-meter UI indicators.
 
@@ -140,3 +145,10 @@ project's GPL-3.0 license. Their use is subject to the current FINAL FANTASY XIV
 Materials Usage License, including its non-commercial-use, attribution,
 no-material-alteration, and removal-request conditions. Gamer Escape's wiki
 license does not grant rights to third-party Square Enix material.
+
+## DactAccount
+
+`account/DactAccount-*.zip` contains `DactAccount.exe`, the account program by Raynor.
+It is closed source, runs as a separate process and is not covered by this
+project's GPL-3.0 license; see `account/LICENSE.txt`. The message definitions
+under `src/DalamudActCompat/Account/Protocol/` are MIT licensed.

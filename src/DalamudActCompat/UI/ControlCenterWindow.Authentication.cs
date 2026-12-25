@@ -142,7 +142,9 @@ public sealed partial class ControlCenterWindow
             _ => (text.Get("欢迎回来", "Welcome back"), text.Get("登录后继续使用你的解析器、悬浮窗和配置。", "Sign in to continue with your parsers, overlays and settings.")),
         };
         DrawAuthenticationTitle(title, description);
-        if ((snapshot.IsBusy || snapshot.StatusIsError) && snapshot.StatusMessage != cloudAuthenticationPreviousStatus)
+        // Without the account program nothing on this page works, so that message stays on every page.
+        if ((snapshot.IsBusy || snapshot.StatusIsError) &&
+            (snapshot.StatusMessage != cloudAuthenticationPreviousStatus || cloud.CanRetryAccountProgram()))
             DrawAuthenticationStatus(snapshot);
         ImGui.BeginDisabled(busy);
         switch (cloudAuthenticationPage)
@@ -261,8 +263,8 @@ public sealed partial class ControlCenterWindow
         using (DactUi.Gap(6))
         {
             DactUi.Wrapped(text.Get("DACT 和激活码均免费，请勿购买或转售。", "DACT and activation keys are free. Do not buy or resell them."), palette.Gold, DactFonts.Small, width - 24 * s);
-            DactUi.Wrapped(text.Format($"在 Discord 服务器私聊 DACT 机器人，输入 /dact 后点「获取激活码」（Discord 账号需注册满 30 天）；也可以加入 QQ 群 {ActivationQqGroup} 找群主领取。",
-                $"Message the DACT bot on our Discord server, run /dact and press the first button (Get activation key); your Discord account must be at least 30 days old. You can also join QQ group {ActivationQqGroup} and ask the owner."), DactUi.HintColor, DactFonts.Small, width - 24 * s);
+            DactUi.Wrapped(text.Format($"在 Discord 服务器私聊 DACT 机器人，输入 /dact-code 领取激活码（Discord 账号需注册满 30 天）；也可以加入 QQ 群 {ActivationQqGroup} 找群主领取。",
+                $"Message the DACT bot on our Discord server and run /dact-code to get an activation key; your Discord account must be at least 30 days old. You can also join QQ group {ActivationQqGroup} and ask the owner."), DactUi.HintColor, DactFonts.Small, width - 24 * s);
             if (DactUi.Button(text.Get("复制 QQ 群号", "Copy QQ group") + "##auth-qq")) ImGui.SetClipboardText(ActivationQqGroup);
             var discord = text.Get("打开 Discord", "Open Discord");
             DactUi.SameLineIfFits(DactUi.ButtonWidth(discord, icon: "external"));
@@ -389,7 +391,9 @@ public sealed partial class ControlCenterWindow
             ? $"{text.SystemMessage(snapshot.StatusMessage)}  {text.Get("处理中…", "Working…")}"
             : text.SystemMessage(snapshot.StatusMessage);
         if (string.IsNullOrWhiteSpace(message)) return;
-        DrawAuthStatusRow(message, snapshot.StatusIsError, snapshot.IsBusy ? "refresh" : snapshot.StatusIsError ? "close" : "check", null);
+        if (DrawAuthStatusRow(message, snapshot.StatusIsError, snapshot.IsBusy ? "refresh" : snapshot.StatusIsError ? "close" : "check",
+                cloud.CanRetryAccountProgram() ? text.Get("重试", "Try again") : null))
+            cloud.RetryAccountProgram();
     }
 
     // Returns true when the optional trailing action was clicked.

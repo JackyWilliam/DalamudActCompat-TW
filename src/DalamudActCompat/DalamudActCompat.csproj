@@ -3,8 +3,8 @@
     <TargetFramework>net9.0-windows</TargetFramework>
     <AssemblyName>DalamudActCompat</AssemblyName>
     <RootNamespace>DalamudActCompat</RootNamespace>
-    <Version>1.0.2.1</Version>
-    <AssemblyVersion>1.0.2.1</AssemblyVersion>
+    <Version>1.0.2.5</Version>
+    <AssemblyVersion>1.0.2.5</AssemblyVersion>
     <Name>DACT (TW)</Name>
     <Author>raynording</Author>
     <Punchline>In-game ACT-compatible parsing platform foundation.</Punchline>
@@ -28,6 +28,8 @@
 
   <ItemGroup>
     <PackageReference Update="DalamudPackager" Version="15.0.0" />
+    <!-- Account and friends data types, shared with the closed-source account program. -->
+    <Using Include="DactAccount.Protocol" />
     <Reference Include="TerraFX.Interop.Windows">
       <HintPath>$(DalamudLibPath)TerraFX.Interop.Windows.dll</HintPath>
       <Private>false</Private>
@@ -48,12 +50,18 @@
     <Content Include="../../vendor/ThirdParty/ClearScript-LICENSE.txt" Link="LICENSES/ClearScript-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/ThirdParty/dotnet-MIT.txt" Link="LICENSES/dotnet-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/ThirdParty/xivanalysis-LICENSE.txt" Link="LICENSES/xivanalysis-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../vendor/ThirdParty/EdgeTTS-LICENSE.txt" Link="LICENSES/EdgeTTS-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/BundledActPlugins/**/*"
              Exclude="../../vendor/BundledActPlugins/matcha/**/*"
              Link="BundledActPlugins/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../vendor/BundledCactbot/**/*"
              Link="BundledCactbot/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" />
+    <!-- The account program is shipped as the zip that was tested, with its hash beside it, and is
+         unpacked at run time: antivirus software can remove a loose exe from the package. -->
+    <Content Include="../../vendor/DactAccount/*"
+             Link="account/%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../LICENSE.md" Link="LICENSE.md" CopyToOutputDirectory="PreserveNewest" />

@@ -493,7 +493,11 @@ public sealed partial class ControlCenterWindow : Window
             // 好友 needs a signed-in account; its sub-page always reopens on the friend list.
             if (selectedPage == Page.Friends && (Friends is null || !cloudSnapshot.CanUseDact)) selectedPage = Page.Overview;
             if (selectedPage != Page.Friends) friendNotificationsPage = false;
-            if (selectedPage != Page.Diagnostics) scenesPage = false;
+            if (selectedPage != Page.Diagnostics)
+            {
+                scenesPage = false;
+                audioPage = false;
+            }
             DrawShell(cloudSnapshot, () =>
             {
                 var hostConfigurationChanged = false;
@@ -2156,7 +2160,7 @@ public sealed partial class ControlCenterWindow : Window
             cloud.PreviewRestore(selectedCloudBackupId!);
         }
 
-        if (snapshot.RestorePreview is { } preview && cloudPreviewRequestedBackupId == selectedCloudBackupId)
+        if (cloud.GetRestorePreview() is { } preview && cloudPreviewRequestedBackupId == selectedCloudBackupId)
         {
             DactUi.Wrapped(text.Format(
                 $"将新增 {preview.AddedFiles}、修改 {preview.ChangedFiles}、删除 {preview.RemovedFiles} 个文件；" +
@@ -2352,11 +2356,14 @@ public sealed partial class ControlCenterWindow : Window
     private const string FactoryResetDialog = "factory-reset-confirm";
     private bool fileLocationsOpen;
 
-    // 设置 (screens.js settings): two columns of cards, 解析器与诊断, then the danger zone. The
-    // account moved to 账号与云同步 and 来信提醒 to its own page under 好友.
+    // 设置 (screens.js settings): two columns of cards, the full-width cards, then the danger zone.
+    // 解析器与诊断 sits in the right column: 通用 is much taller than 数据与日志 and 支持 DACT
+    // together, so as a full-width card it left a hole under them.
+    // The account moved to 账号与云同步 and 来信提醒 to its own page under 好友.
     private bool DrawDiagnostics()
     {
         if (scenesPage) return DrawScenesPage();
+        if (audioPage) return DrawAudioPage();
         var changed = false;
         DactUi.PageHeader(text.Get("设置", "Settings"),
             text.Get("外观、语言、提醒、日志与恢复选项。", "Appearance, language, notifications, logs and recovery options."));
@@ -2378,10 +2385,11 @@ public sealed partial class ControlCenterWindow : Window
             {
                 changed |= DrawDataAndLogsCard();
                 DrawSupportCard();
+                DrawParserDiagnosticsCard();
             }
             DactUi.EndGrid();
         }
-        DrawParserDiagnosticsCard();
+        changed |= DrawAudioRoutingCard();
         changed |= DrawScenePresetCard();
         DrawFactoryResetZone();
         return changed;
@@ -2588,8 +2596,10 @@ public sealed partial class ControlCenterWindow : Window
         // State pill with the parser's own message beside it, as in the design.
         DactUi.Pill(text.Format($"解析器{LocalizeState(parserStatus.State)}", $"Parser {LocalizeState(parserStatus.State).ToLowerInvariant()}"),
             running ? PillTone.Ok : parserStatus.State == ParserState.Faulted ? PillTone.Error : PillTone.Warn);
+        // On its own line once the card is too narrow (large UI scale) for a readable line beside it.
         ImGui.SameLine(0, 10 * s);
-        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (22 * s - ImGui.GetTextLineHeight()) * .5f);
+        if (ImGui.GetContentRegionAvail().X < 140 * s) ImGui.NewLine();
+        else ImGui.SetCursorPosY(ImGui.GetCursorPosY() + (22 * s - ImGui.GetTextLineHeight()) * .5f);
         DactUi.Wrapped(parserStatus.Message, DactUi.HintColor, DactFonts.Small, ImGui.GetContentRegionAvail().X);
         if (!string.IsNullOrWhiteSpace(parserStatus.Detail)) DactUi.Hint(parserStatus.Detail);
         if (DactUi.Button(text.Get("重启解析器", "Restart parser") + "##restart-parser", icon: "reset")) RestartParser();

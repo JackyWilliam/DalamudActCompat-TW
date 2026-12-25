@@ -1,9 +1,7 @@
-using System.Net;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
-using System.Text;
 
 // Loads the built plugin the way Dalamud's loader does with PreferSharedTypes off: an assembly the
 // plugin's deps.json or folder provides is loaded privately, anything else falls back to the
@@ -33,28 +31,28 @@ internal static class PluginLoadContextSmokeTests
                     "The packaged System.Text.Json was not loaded privately; the split this test guards is not reproduced.");
             }
 
-            // Cloud sign-in: request body serialized and response read inside the plugin context.
-            string? requestBody = null;
-            using var http = new HttpClient(new Handler(async request =>
-            {
-                requestBody = await request.Content!.ReadAsStringAsync();
-                return new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent(
-                        """{"token":"fixture-token","tokenType":"Bearer","expiresAt":"2026-11-08T00:00:00Z","user":{"id":"u1","username":"fixture"},"keyEnvelope":null}""",
-                        Encoding.UTF8, "application/json"),
-                };
-            })) { BaseAddress = new Uri("https://fixture.invalid/") };
-            var apiType = plugin.GetType("DalamudActCompat.Infrastructure.Cloud.CloudApiClient", throwOnError: true)!;
-            var api = Activator.CreateInstance(apiType, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public,
-                null, [http, false, null], null)!;
-            var login = (Task)apiType.GetMethod("LoginAsync")!.Invoke(api,
-                ["fixture", "fixture-password-1", "device-1", CancellationToken.None, null, false])!;
-            await login;
-            var response = login.GetType().GetProperty("Result")!.GetValue(login)!;
-            Check(response.GetType().GetProperty("Token")!.GetValue(response) as string == "fixture-token" &&
-                  requestBody?.Contains("\"username\":\"fixture\"", StringComparison.Ordinal) == true,
-                "Cloud sign-in JSON did not round-trip inside a Dalamud-like plugin context.");
+            // Sign-in goes to the account program as JSON over a pipe: write and read one request
+            // with the plugin's own copies of the generated serializers.
+            const string protocol = "DactAccount.Protocol.";
+            var requestType = plugin.GetType(protocol + "AccountRequest", throwOnError: true)!;
+            var transport = plugin.GetType(protocol + "AccountProtocol", throwOnError: true)!;
+            var generated = plugin.GetType(protocol + "AccountProtocolJson", throwOnError: true)!;
+            var typeInfo = generated.GetProperty("AccountRequest")!.GetValue(generated.GetProperty("Default")!.GetValue(null))!;
+            var request = Activator.CreateInstance(requestType)!;
+            requestType.GetProperty("Username")!.SetValue(request, "fixture");
+            requestType.GetProperty("GameVersion")!.SetValue(request, "2026.09.14.0000.0000");
+            using var pipe = new MemoryStream();
+            await (Task)transport.GetMethod("WriteAsync")!.MakeGenericMethod(requestType)
+                .Invoke(null, [pipe, request, typeInfo, 65536, CancellationToken.None])!;
+            pipe.Position = 0;
+            var reading = (Task)transport.GetMethod("ReadAsync")!.MakeGenericMethod(requestType)
+                .Invoke(null, [pipe, typeInfo, 65536, CancellationToken.None])!;
+            await reading;
+            var received = reading.GetType().GetProperty("Result")!.GetValue(reading)!;
+            Check(AssemblyLoadContext.GetLoadContext(requestType.Assembly) == context &&
+                  requestType.GetProperty("Username")!.GetValue(received) as string == "fixture" &&
+                  requestType.GetProperty("GameVersion")!.GetValue(received) as string == "2026.09.14.0000.0000",
+                "Account JSON did not round-trip inside a Dalamud-like plugin context.");
 
             // AI assistant: since CN c49998d the Claude client is DACT's own HTTP code, with no SDK and
             // no packaged System.Text.Json 10. Check the SDK stays out and the client still builds a
@@ -69,13 +67,12 @@ internal static class PluginLoadContextSmokeTests
                   claudeRequest.Headers.TryGetValues("x-api-key", out var keys) && keys.Single() == "fixture-key" &&
                   claudeRequest.Content?.Headers.ContentType?.MediaType == "application/json",
                 "The AI client did not build a Claude request inside the plugin context.");
-            (api as IDisposable)?.Dispose();
         }
         finally
         {
             context.Unload();
         }
-        Console.WriteLine("Dalamud-like plugin load context: cloud JSON and AI client OK.");
+        Console.WriteLine("Dalamud-like plugin load context: account JSON and AI client OK.");
     }
 
     private static bool ReferencesAssembly(string path, string name)
@@ -108,11 +105,5 @@ internal static class PluginLoadContextSmokeTests
             var local = Path.Combine(directory, assemblyName.Name + ".dll");
             return File.Exists(local) ? LoadFromAssemblyPath(local) : null;
         }
-    }
-
-    private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send) : HttpMessageHandler
-    {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            => send(request);
     }
 }

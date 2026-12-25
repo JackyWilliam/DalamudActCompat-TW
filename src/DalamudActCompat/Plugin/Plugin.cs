@@ -1,5 +1,6 @@
 using Dalamud.Game.Command;
 using DalamudActCompat.Ai;
+using DalamudActCompat.Audio;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Windowing;
 using Dalamud.Interface.ImGuiFileDialog;
@@ -16,6 +17,7 @@ using DalamudActCompat.Core.State;
 using DalamudActCompat.Encounters;
 using DalamudActCompat.Fflogs;
 using DalamudActCompat.Infrastructure.Diagnostics;
+using DalamudActCompat.Account;
 using DalamudActCompat.Infrastructure.Cloud;
 using DalamudActCompat.Infrastructure.Ipc;
 using DalamudActCompat.Infrastructure.Logging;
@@ -73,11 +75,15 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ScenePresetController scenePresets;
     private bool scenePresetFailureLogged;
     private readonly PluginLifecycle lifecycle;
+    private readonly MeterService meterService;
+    private readonly GameChatExportSender chatExportSender;
+    private readonly LogReplayController logReplayController;
     private readonly MeterWindow meterWindow;
     private readonly HorizontalMeterWindow horizontalMeterWindow;
     private readonly RoleSplitMeterWindow roleSplitDamageWindow;
     private readonly RoleSplitMeterWindow roleSplitHealerWindow;
     private readonly MeterStyleEditorWindow meterStyleEditorWindow;
+    private readonly CombatDetailWindow combatDetailWindow;
     private readonly SimplifiedHomeWindow simplifiedHomeWindow;
     private readonly FflogsEstimateService fflogsEstimateService;
     private readonly ZoneNameLocalizer zoneNameLocalizer;
@@ -96,10 +102,11 @@ public sealed class Plugin : IDalamudPlugin
     private readonly CloudRoleNotice cloudSponsorNotice;
     private readonly FactoryResetService factoryResetService;
     private readonly FactoryResetOperationCoordinator factoryResetOperations;
-    private readonly CloudClientService cloudClient;
-    private readonly FriendsChatController friendsController;
+    private readonly AccountClient accountClient;
+    private readonly AccountBackups accountBackups;
     private readonly FriendsUiManager friendsUi;
     private readonly FriendsNotificationSound friendsNotificationSound;
+    private readonly NativeAudioManager nativeAudioManager;
     private readonly FriendDutySnapshotProvider friendDutyProvider;
     private long nextFriendDutyCheck;
     private readonly CloudOperationGuard cloudOperationGuard = new();
@@ -134,12 +141,15 @@ public sealed class Plugin : IDalamudPlugin
     private int silverDasherEventsEnabled;
     private int matchaEventsEnabled;
     private readonly PictoActOverlayService pictoActOverlay;
+    private readonly InGameOverlayRenderer inGameOverlayRenderer;
+    private GameUiFusionDecision lastFusionDecision = GameUiFusionDecision.Visible;
     private readonly HtmlOverlayHotkeyService overlayHotkeys;
     private readonly OverlayHotkeyEditor overlayHotkeyEditor;
     private readonly TriggernometryNativeBridgeService triggernometryNativeBridge;
     private readonly IObjectTable objectTable;
     private readonly IPartyList partyList;
     private readonly IPlayerState playerState;
+    private readonly IGameGui gameGui;
     private readonly UltimateClearState ultimateClearState;
     private readonly Channel<HostCommandInvocation> hostCommandQueue =
         Channel.CreateBounded<HostCommandInvocation>(new BoundedChannelOptions(64)
@@ -176,6 +186,8 @@ public sealed class Plugin : IDalamudPlugin
     private readonly HashSet<uint> hostEntitySeenIdsBuffer = new(256);
     private IReadOnlyList<ActPlayerIdentity> playerIdentitySnapshot = [];
     private IReadOnlyList<ActPlayerIdentity> observedPlayerIdentitySnapshot = [];
+    // Environment.TickCount64 until which replay-blocked Host commands are refused.
+    private long replayHostGuardUntil;
     private ActPlayerPose? localPlayerPoseSnapshot;
     private HostPostNamazuHeading? pendingPostNamazuHeading;
     private CactbotOperationStatus cactbotOperationStatus = new(CactbotOperationState.Idle);
@@ -233,6 +245,7 @@ public sealed class Plugin : IDalamudPlugin
         this.objectTable = objectTable;
         this.partyList = partyList;
         this.playerState = playerState;
+        this.gameGui = gameGui;
         services = new PluginServices(
             pluginInterface,
             commandManager,
@@ -289,10 +302,19 @@ public sealed class Plugin : IDalamudPlugin
         // whatever region the client reports, and the server has tagged TW uploads by this
         // header since 2026-12-01.
         CloudBackupRegions.Provider = () => CloudBackupRegions.Taiwan;
-        cloudClient = new CloudClientService(paths);
-        friendsController = new FriendsChatController(cloudClient,
-            new FriendsLocalStateStore(Path.Combine(paths.ConfigDirectory, "friends-state")));
-        enforcedCloudBan = cloudClient.ActiveBan;
+        // Sign-in, friends and cloud backup live in a separate program (docs/account-program.md).
+        // It starts at the end of this constructor, once everything that listens to it exists.
+        var accountPackageDirectory = Path.Combine(
+            pluginInterface.AssemblyLocation.Directory?.FullName ?? AppContext.BaseDirectory, "account");
+        // Support needs the player's real client build, because TC patches arrive on their own
+        // schedule. It cannot change while the game runs, so it is read once.
+        var gameVersion = CloudClientIdentity.ReadRunningGameVersion(Environment.ProcessPath);
+        accountClient = new AccountClient(
+            () => AccountPackage.Read(accountPackageDirectory).Install(AccountPackage.DefaultInstallRoot),
+            () => new AccountHello(AccountHello.CurrentPluginVersion, CloudBackupRegions.Current,
+                gameVersion, paths.ConfigDirectory, paths.CloudRollbackDirectory),
+            logger);
+        accountBackups = new AccountBackups(accountClient, new PortableConfigurationBackupService(), paths.ConfigDirectory);
         var configuredLogDirectory = string.IsNullOrWhiteSpace(configuration.LogDirectory)
             ? paths.CombatLogDirectory
             : configuration.LogDirectory;
@@ -503,9 +525,18 @@ public sealed class Plugin : IDalamudPlugin
             () => Volatile.Read(ref observedPlayerIdentitySnapshot),
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds),
             getGameRegion: () => ResolveGameRegionSelection().EffectiveRegion,
-            localizeZoneName: zoneNameLocalizer.LocalizeAsAct);
+            localizeZoneName: zoneNameLocalizer.LocalizeAsAct,
+            getGameUiFusionSettings: () => configuration.OverlayFusion);
+        nativeAudioManager = new NativeAudioManager(
+            () => configuration.Audio,
+            new EdgeTtsDalamudClient(pluginInterface, commandManager),
+            (speechText, source) => hostSupervisor.RequestTts(speechText, source),
+            IsFoxTtsAvailableInSharedHost,
+            Path.Combine(paths.ConfigDirectory, "AudioCache", "EdgeTTS"),
+            logger,
+            () => configuration.UiLanguage);
         actRuntime.ConfigureExternalPluginBridges(
-            text => hostSupervisor.RequestTts(text, "game-side-act"),
+            text => nativeAudioManager.Speak(text, "game-side-act"),
             (action, payload) => hostSupervisor.InvokePluginAction(
                 "postnamazu",
                 "overlay",
@@ -513,8 +544,10 @@ public sealed class Plugin : IDalamudPlugin
                 {
                     ["command"] = action,
                     ["payload"] = payload,
-                }));
+                }),
+            (file, volume) => nativeAudioManager.PlaySoundFile(file, volume, "game-side-act"));
         actRuntime.RawLogLineReceived += OnRawLogLineForHost;
+        actRuntime.ReplayLogLineForHost += OnReplayLogLineForHost;
         actRuntime.ZoneChanged += OnZoneChangedForHost;
         actRuntime.NetworkReceived += OnNetworkReceivedForHost;
         actRuntime.NetworkSent += OnNetworkSentForMatchaHost;
@@ -533,16 +566,25 @@ public sealed class Plugin : IDalamudPlugin
             fflogsEstimateService.CaptureAvailableEstimates,
             () => new(configuration.EncounterResetMode, configuration.EncounterResetSeconds));
         parserEngine = new ParserEngine(parserAdapter);
-        var meterService = new MeterService(stateStore, () => configuration.Meter, () => configuration.ParserScope);
+        meterService = new MeterService(stateStore, () => configuration.Meter, () => configuration.ParserScope);
+        chatExportSender = new GameChatExportSender(framework, logger);
+        logReplayController = new LogReplayController(
+            actRuntime.DispatchReplayLogLine,
+            snapshot => meterService.PinExternalEncounter(ActEncounterMapper.Map(snapshot), isReplay: true),
+            meterService.ClearReplayEncounter,
+            id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString(),
+            actRuntime.RestoreLiveOverlayState);
 
         text = new UiText(configuration);
         DactTheme.GameAssets = new GameSkinAssets(textureProvider, dataManager);
         DactTheme.UltimateAssets = new UltimateSkinAssets(icon =>
             textureProvider.GetFromGameIcon(new GameIconLookup(icon)).TryGetWrap(out var wrap, out _) ? wrap : null);
         ultimateClearState = new UltimateClearState(clientState, playerState);
-        SkinCatalog.UltimateUnlocked = () => cloudClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
+        SkinCatalog.UltimateUnlocked = () => accountClient.Snapshot is { IsSignedIn: true, ActiveBan: null, UltimateSkinsUnlocked: true };
         liquidGlass = new LiquidGlassRenderer(error => logger.Error(error, "Liquid glass rendering failed; using the fallback surface."));
         DactTheme.GlassRenderer = liquidGlass;
+        inGameOverlayRenderer = new InGameOverlayRenderer(textureProvider, text, SaveConfiguration, log);
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(pluginInterface.UiBuilder, configuration.OverlayFusion);
         var assetDirectory = Path.Combine(
             pluginInterface.AssemblyLocation.Directory!.FullName,
             "Assets");
@@ -569,6 +611,14 @@ public sealed class Plugin : IDalamudPlugin
             new GameIconLookup(MatchaWorldChangedIconId));
         matchaDutyEnteredIcon = textureProvider.GetFromGameIcon(
             new GameIconLookup(MatchaDutyEnteredIconId));
+        combatDetailWindow = new CombatDetailWindow(
+            meterService,
+            configuration,
+            text,
+            logoTexture,
+            zoneNameLocalizer.Localize,
+            SaveConfiguration,
+            SendEncounterSummaryToChat);
         meterWindow = new MeterWindow(
             meterService,
             fflogsEstimateService,
@@ -579,14 +629,21 @@ public sealed class Plugin : IDalamudPlugin
             transitionStatusIcon,
             endedStatusIcon,
             zoneNameLocalizer.Localize,
-            SaveConfiguration);
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab),
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0));
         meterWindow.IsOpen = configuration.Meter.IsVisible;
         horizontalMeterWindow = new HorizontalMeterWindow(
             meterService,
             configuration,
             text,
             jobIcons,
-            SaveConfiguration)
+            SaveConfiguration,
+            (combatantId, tab) => combatDetailWindow.OpenForCombatant(combatantId, tab),
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -596,7 +653,10 @@ public sealed class Plugin : IDalamudPlugin
             text,
             meterWindow,
             SaveConfiguration,
-            RoleSplitGroup.DamageTank)
+            RoleSplitGroup.DamageTank,
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -606,7 +666,10 @@ public sealed class Plugin : IDalamudPlugin
             text,
             meterWindow,
             SaveConfiguration,
-            RoleSplitGroup.Healer)
+            RoleSplitGroup.Healer,
+            zoneNameLocalizer.Localize,
+            SendEncounterSummaryToChat,
+            () => settingsWindow?.OpenHistory(0))
         {
             IsOpen = configuration.Meter.IsVisible,
         };
@@ -726,43 +789,70 @@ public sealed class Plugin : IDalamudPlugin
             parserEngine.ResetCurrentEncounter,
             name => _ = actRuntime.ApplyOverlayWindowSettings(name),
             new CloudUiBridge(
-                () => cloudOperationGuard.GetUiSnapshot(cloudClient.Snapshot),
-                request => StartCloudOperation(token => cloudClient.RegisterAsync(
-                    request.Username,
-                    request.Password,
-                    request.ActivationKey,
-                    request.RememberLogin,
-                    token)),
-                request => StartCloudOperation(token => cloudClient.LoginAsync(
-                    request.Username,
-                    request.Password,
-                    request.RecoveryKey,
-                    request.RememberLogin,
-                    token)),
-                request => StartCloudOperation(token => cloudClient.ResetPasswordAsync(
-                    request.Username,
-                    request.ResetCode,
-                    request.NewPassword,
-                    request.RecoveryKey,
-                    request.RememberLogin,
-                    request.Method,
-                    token)),
-                () => StartCloudOperation(cloudClient.LogoutAsync),
-                () => StartCloudOperation(cloudClient.RefreshBackupsAsync),
-                inviteeContact => StartCloudOperation(
-                    token => cloudClient.CreateInvitationAsync(inviteeContact, token)),
+                () => cloudOperationGuard.GetUiSnapshot(accountClient.Snapshot),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.Register,
+                    Username = request.Username,
+                    Password = request.Password,
+                    ActivationKey = request.ActivationKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.Login,
+                    Username = request.Username,
+                    Password = request.Password,
+                    RecoveryKey = request.RecoveryKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                request => StartAccountRequest(new AccountRequest
+                {
+                    Operation = AccountProtocol.ResetPassword,
+                    Username = request.Username,
+                    ResetCode = request.ResetCode,
+                    Password = request.NewPassword,
+                    RecoveryKey = request.RecoveryKey,
+                    UseRecoveryKey = request.Method == CloudPasswordResetMethod.RecoveryKey,
+                    RememberLogin = request.RememberLogin,
+                }),
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.Logout }),
+                () =>
+                {
+                    accountBackups.ForgetPreview();
+                    StartAccountRequest(new AccountRequest { Operation = AccountProtocol.RefreshBackups });
+                },
+                inviteeContact => StartAccountRequest(new AccountRequest
+                    { Operation = AccountProtocol.CreateInvitation, Text = inviteeContact }),
                 StartCloudUpload,
-                backupId => StartCloudOperation(
-                    token => cloudClient.PreviewRestoreAsync(backupId, token)),
+                backupId => StartCloudOperation(token => accountBackups.PreviewAsync(backupId, token)),
                 StartCloudRestore,
                 StartCloudRollback,
-                () => StartCloudOperation(cloudClient.CreateDiscordLinkCodeAsync),
-                cloudClient.HasRecoveryKeyFor,
-                () => StartCloudOperation(cloudClient.RefreshRecoveryStatusAsync),
-                (deviceIds, all) => StartCloudOperation(token => cloudClient.ResolveDeviceLimitAsync(deviceIds, all, token)),
-                cloudClient.CancelDeviceLimit));
-        friendsNotificationSound = new FriendsNotificationSound(pluginAssemblyDirectory, message => logger.Warning(message));
-        friendsUi = new FriendsUiManager(friendsController, settingsWindow.OpenFriends, configuration,
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.CreateDiscordCode }),
+                accountClient.HasRecoveryKeyFor,
+                () => StartAccountRequest(new AccountRequest { Operation = AccountProtocol.RefreshRecovery }),
+                (deviceIds, all) => StartAccountRequest(new AccountRequest
+                    { Operation = AccountProtocol.ResolveDeviceLimit, DeviceIds = deviceIds, SignOutAll = all }),
+                accountClient.CancelDeviceLimit,
+                () => accountBackups.RestorePreview,
+                () => accountClient.Problem is not null,
+                accountClient.Retry));
+        friendsNotificationSound = new FriendsNotificationSound(
+            pluginAssemblyDirectory,
+            message => logger.Warning(message),
+            nativeAudioManager.GetFriendNotificationDeviceId);
+        settingsWindow.AudioManager = nativeAudioManager;
+        settingsWindow.PlayAudioTestSound = () =>
+        {
+            var soundIndex = Math.Clamp(configuration.FriendNotificationSound, 0, 3);
+            var soundPath = Path.Combine(
+                pluginAssemblyDirectory,
+                "Assets",
+                "Sounds",
+                $"friend-message-{soundIndex + 1}.mp3");
+            nativeAudioManager.PlaySoundFile(soundPath, 100, "ui-test");
+        };
+        friendsUi = new FriendsUiManager(accountClient.Friends, settingsWindow.OpenFriends, configuration,
             playNotificationSound: () => friendsNotificationSound.Play(configuration.FriendNotificationSound, configuration.FriendNotificationSoundVolume),
             stopNotificationSound: friendsNotificationSound.Stop,
             administratorIcon: administratorIcon, sponsorIcon: sponsorIcon);
@@ -777,6 +867,8 @@ public sealed class Plugin : IDalamudPlugin
             return await parserAdapter.SetOverlayWebSocketEndpointAsync(address, port, timeout.Token).ConfigureAwait(false);
         };
         settingsWindow.Paths = paths;
+        settingsWindow.ApplyOverlayFusion = ApplyOverlayFusionSettings;
+        settingsWindow.GetOverlayFusionStatus = FormatOverlayFusionStatus;
         settingsWindow.EncounterHistory = stateStore;
         settingsWindow.JobIcons = jobIcons;
         settingsWindow.LogoLayers = textureProvider.GetFromFile(Path.Combine(assetDirectory, "dact-logo-layers.png"));
@@ -785,8 +877,8 @@ public sealed class Plugin : IDalamudPlugin
         scenePresets = new ScenePresetController(configuration, clientState, condition, dataManager,
             SetMeterVisible, OpenHtmlOverlay, CloseHtmlOverlay, SaveConfiguration);
         settingsWindow.ScenePresets = scenePresets;
-        settingsWindow.SubmitFeedback = request => cloudClient.SubmitFeedbackAsync(request, CancellationToken.None);
-        settingsWindow.ListFeedback = () => cloudClient.ListFeedbackAsync(CancellationToken.None);
+        settingsWindow.SubmitFeedback = accountClient.SubmitFeedbackAsync;
+        settingsWindow.ListFeedback = accountClient.ListFeedbackAsync;
         // Always answered (empty when cancelled): the feedback dialog waits for it to come back.
         settingsWindow.PickScreenshots = done => filePicker.OpenFile("screenshots",
             text.Get("选择截图", "Choose screenshots"), [".png", ".jpg", ".jpeg"],
@@ -824,6 +916,25 @@ public sealed class Plugin : IDalamudPlugin
             : null;
         settingsWindow.StatusName = id => dataManager.GetExcelSheet<Lumina.Excel.Sheets.Status>().GetRowOrDefault(id)?.Name.ToString();
         settingsWindow.ActiveCombatLogDirectory = ResolveActiveCombatLogDirectory;
+        settingsWindow.LogReplay = logReplayController;
+        settingsWindow.PickActLogFile = done => filePicker.OpenFile(
+            "import-act-log",
+            text.Get("选择 ACT 日志文件 (.log)", "Select ACT log file (.log)"),
+            [".log"],
+            (success, selectedPaths) => done(success ? selectedPaths.FirstOrDefault() : null),
+            1,
+            ResolveActiveCombatLogDirectory());
+        settingsWindow.ImportEncounterToHistory = encounter => encounterService.QueueFinishedEncounter(encounter);
+        settingsWindow.ShowEncounterInMeter = encounter =>
+        {
+            meterService.PinExternalEncounter(encounter, isReplay: false);
+            // Preserve the user's saved meter position; OpenMeter() recenters for explicit window recovery.
+            if (!configuration.Meter.IsVisible)
+            {
+                SetMeterVisible(true);
+            }
+        };
+        settingsWindow.SendEncounterToChat = SendEncounterSummaryToChat;
         settingsWindow.BuildDiagnosticReport = BuildDiagnosticReport;
         // Read on the draw thread when a request is prepared; null before a character is loaded.
         settingsWindow.LocalIdentity = () => playerState.IsLoaded && !string.IsNullOrWhiteSpace(playerState.CharacterName)
@@ -852,11 +963,13 @@ public sealed class Plugin : IDalamudPlugin
             StartHostResourceDownload,
             CancelHostResourceDownload);
         cloudBanNoticeWindow = new CloudBanNoticeWindow(text, logoTexture,
-            () => cloudClient.Snapshot, cloudClient.BeginBanRecheck);
+            () => accountClient.Snapshot, accountClient.RecheckBan);
         cloudAdministratorNotice = new CloudRoleNotice(text, administratorIcon, (username, grantId) =>
-            StartCloudOperation(token => cloudClient.AcknowledgeAdministratorAsync(username, grantId, token)));
+            StartAccountRequest(new AccountRequest
+                { Operation = AccountProtocol.AcknowledgeAdministrator, Username = username, Id = grantId }));
         cloudSponsorNotice = new CloudRoleNotice(text, sponsorIcon, (username, grantId) =>
-            StartCloudOperation(token => cloudClient.AcknowledgeSponsorAsync(username, grantId, token)), kind: CloudRoleNoticeKind.Sponsor);
+            StartAccountRequest(new AccountRequest
+                { Operation = AccountProtocol.AcknowledgeSponsor, Username = username, Id = grantId }), kind: CloudRoleNoticeKind.Sponsor);
         launcherWindow = new LauncherWindow(
             configuration,
             logoTexture,
@@ -878,6 +991,7 @@ public sealed class Plugin : IDalamudPlugin
         meterWindowSystem.AddWindow(roleSplitDamageWindow);
         meterWindowSystem.AddWindow(roleSplitHealerWindow);
         windowSystem.AddWindow(meterStyleEditorWindow);
+        windowSystem.AddWindow(combatDetailWindow);
         windowSystem.AddWindow(simplifiedHomeWindow);
         settingsWindow.HotkeyEditor = overlayHotkeyEditor;
         windowSystem.AddWindow(settingsWindow);
@@ -901,7 +1015,7 @@ public sealed class Plugin : IDalamudPlugin
         pluginInterface.UiBuilder.OpenMainUi += OpenMainUi;
         commandManager.AddHandler(CommandName, new CommandInfo(OnCommand)
         {
-            HelpMessage = "Open Control Center. Args: on, off, meter, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
+            HelpMessage = "Open Control Center. Args: on, off, meter, detail, simple [on|off], cactbot, overlay [template], history, logs, status, sample, clear, host, stop, install <dll-or-zip>, factory-reset.",
         });
 
         lifecycle = new PluginLifecycle(
@@ -911,26 +1025,20 @@ public sealed class Plugin : IDalamudPlugin
             configuration,
             logger,
             canStartParser: IsDactAccessAllowed);
-        cloudClient.BanReceived += OnCloudBanReceived;
-        cloudClient.BanLifted += OnCloudBanLifted;
+        accountClient.BanReceived += OnCloudBanReceived;
+        accountClient.BanLifted += OnCloudBanLifted;
         // Framework updates were subscribed before parser consumers to preserve frame
         // ordering. They may run during construction, so expose UI state only now.
         Volatile.Write(ref pluginInitialized, 1);
-        if (enforcedCloudBan is { } startupBan)
+        StartInitialResourcePreparation();
+        // A ban saved on this computer arrives in the program's first state, as BanReceived;
+        // until then the account counts as signed out, so nothing it gates can start.
+        accountClient.Start();
+        StartBackgroundOperation(() =>
         {
-            OnCloudBanReceived(startupBan);
-            // The marker monitor starts with the cloud client and can confirm an unban
-            // while this comparatively large constructor is still wiring its subscribers.
-            if (cloudClient.ActiveBan is null)
-            {
-                OnCloudBanLifted(startupBan);
-            }
-        }
-        else
-        {
-            StartInitialResourcePreparation();
-            StartCloudOperation(cloudClient.InitializeAsync);
-        }
+            AccountBackups.RemoveLeftovers();
+            return Task.CompletedTask;
+        });
     }
 
     public string Name => "DACT";
@@ -949,6 +1057,10 @@ public sealed class Plugin : IDalamudPlugin
         CancelCloudRuntimeSession();
         independentHostStartupCancellation.Cancel();
         bundledPluginUpdateChecker.Dispose();
+        settingsWindow.CancelLogImport();
+        logReplayController.Dispose();
+        chatExportSender.Dispose();
+        nativeAudioManager.Dispose();
         // An in-flight AI request then fails as cancelled instead of outliving this load context.
         var aiRelay = AiClient.Relay;
         AiClient.Relay = null;
@@ -986,9 +1098,10 @@ public sealed class Plugin : IDalamudPlugin
         DalamudActCompat.UI.Kit.DactFonts.Dispose();
         services.PluginInterface.UiBuilder.OpenConfigUi -= OpenConfigUi;
         services.PluginInterface.UiBuilder.OpenMainUi -= OpenMainUi;
-        cloudClient.BanReceived -= OnCloudBanReceived;
-        cloudClient.BanLifted -= OnCloudBanLifted;
+        accountClient.BanReceived -= OnCloudBanReceived;
+        accountClient.BanLifted -= OnCloudBanLifted;
         triggernometryNativeBridge.Dispose();
+        inGameOverlayRenderer.Dispose();
         pictoActOverlay.Dispose();
         overlayHotkeys.Dispose();
         settingsWindow.Detach();
@@ -998,6 +1111,7 @@ public sealed class Plugin : IDalamudPlugin
         windowSystem.RemoveAllWindows();
         meterWindowSystem.RemoveAllWindows();
         actRuntime.RawLogLineReceived -= OnRawLogLineForHost;
+        actRuntime.ReplayLogLineForHost -= OnReplayLogLineForHost;
         actRuntime.ZoneChanged -= OnZoneChangedForHost;
         actRuntime.NetworkReceived -= OnNetworkReceivedForHost;
         actRuntime.NetworkSent -= OnNetworkSentForMatchaHost;
@@ -1042,7 +1156,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void DrawCore()
     {
-        var appearanceAccount = cloudClient.Snapshot;
+        var appearanceAccount = accountClient.Snapshot;
         DactTheme.SetCurrent(configuration.Appearance, appearanceAccount.IsSignedIn && appearanceAccount.ActiveBan is null, appearanceAccount.Sponsor?.Tier ?? 0);
         liquidGlass.BeginFrame(services.PluginInterface.UiBuilder.DeviceHandle, DactTheme.Palette.Glass || DactTheme.Palette.Rain || settingsWindow.NeedsGlassPreview);
         // Dalamud releases a shared texture ~2 s after its last use. Touch the ones DACT's windows
@@ -1064,7 +1178,7 @@ public sealed class Plugin : IDalamudPlugin
             windowSystem.Draw();
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             // Authentication can be revoked by a network callback between Framework frames.
             // Close every functional window before this same UI frame is rendered.
@@ -1073,12 +1187,26 @@ public sealed class Plugin : IDalamudPlugin
             windowSystem.Draw();
             return;
         }
+        var fusionSettings = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusionSettings);
+        var fusionContext = GameUiFusionPolicy.Capture(
+            services.Condition,
+            services.ClientState,
+            gameGui,
+            services.PluginInterface.UiBuilder);
+        var fusionDecision = GameUiFusionPolicy.Evaluate(fusionSettings, fusionContext);
+        lastFusionDecision = fusionDecision;
+
         if (!configuration.SimplifiedModeEnabled)
         {
             pictoActOverlay.Draw();
+            inGameOverlayRenderer.Draw(
+                actRuntime.GetActiveNativeOverlays(),
+                fusionSettings,
+                fusionDecision.SuppressOverlays);
         }
-        // The full-screen shield prevents clicks leaking into the game while an HTML overlay
-        // is being positioned, but it must not sit above the controls used to finish editing.
+        // The full-screen shield prevents clicks leaking into the game while a legacy WinForms
+        // HTML overlay is being positioned, but native ImGui overlays handle input directly.
         var hasVisibleManagementWindow = settingsWindow.IsOpen ||
                                          statusWindow.IsOpen ||
                                          helpWindow.IsOpen ||
@@ -1091,27 +1219,30 @@ public sealed class Plugin : IDalamudPlugin
                                          simplifiedHomeWindow.IsOpen ||
                                          meterStyleEditorWindow.IsOpen || friendsUi.AnyOpen;
         OverlayEditShield.Draw(
-            actRuntime.HasVisibleEditingOverlay,
+            actRuntime.HasVisibleLegacyEditingOverlay,
             hasVisibleManagementWindow);
         // Never wrap live meters in the skin scope: inherited ChildBg and popup
         // colors otherwise replace translucent meter backgrounds with the skin.
-        meterWindowSystem.Draw();
+        if (!fusionDecision.SuppressMeter)
+        {
+            meterWindowSystem.Draw();
+        }
         // The search shortcut works with DACT closed too, so it is polled here, not in a window.
         if (searchHotkey.Poll(SearchHotkey.GameTextInputActive)) searchWindow.ToggleSearch();
         using var appearanceFrame = DactTheme.PushFrame();
         windowSystem.Draw();
         friendsUi.Draw(settingsWindow.IsOpen, services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat]);
-        cloudAdministratorNotice.Draw(cloudClient.Snapshot);
-        if (!cloudAdministratorNotice.IsOpen) cloudSponsorNotice.Draw(cloudClient.Snapshot);
+        cloudAdministratorNotice.Draw(accountClient.Snapshot);
+        if (!cloudAdministratorNotice.IsOpen) cloudSponsorNotice.Draw(accountClient.Snapshot);
     }
 
     private bool IsDactAccessAllowed()
         => Volatile.Read(ref cloudAccessBlocked) == 0 &&
-           Volatile.Read(ref cloudRuntimeAuthorized) != 0 && cloudClient.Snapshot.CanUseDact;
+           Volatile.Read(ref cloudRuntimeAuthorized) != 0 && accountClient.Snapshot.CanUseDact;
 
     private void SynchronizeCloudAuthenticationState()
     {
-        var account = cloudClient.Snapshot;
+        var account = accountClient.Snapshot;
         ShowDiscordBindingNotification(account);
         var authenticated = account.CanUseDact && Volatile.Read(ref cloudAccessBlocked) == 0;
         var nextState = authenticated ? 1 : 0;
@@ -1305,6 +1436,7 @@ public sealed class Plugin : IDalamudPlugin
         launcherWindow.IsOpen = false;
         thirdPartyPluginNoticeWindow.IsOpen = false;
         meterStyleEditorWindow.IsOpen = false;
+        combatDetailWindow.IsOpen = false;
         simplifiedHomeWindow.IsOpen = false;
         searchWindow.IsOpen = false;
         feedbackWindow.IsOpen = false;
@@ -1606,7 +1738,7 @@ public sealed class Plugin : IDalamudPlugin
             cloudBanNoticeWindow.Show(enforcedCloudBan, Volatile.Read(ref cloudBanLifted) != 0, requiresRestart: true);
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             settingsWindow.LocateAnimated();
             return;
@@ -1782,7 +1914,7 @@ public sealed class Plugin : IDalamudPlugin
             logger.Warning("DACT command ignored because cloud access is banned.");
             return;
         }
-        if (!cloudClient.Snapshot.CanUseDact)
+        if (!accountClient.Snapshot.CanUseDact)
         {
             settingsWindow.LocateAnimated();
             logger.Warning("DACT command ignored until cloud authentication succeeds.");
@@ -1823,11 +1955,38 @@ public sealed class Plugin : IDalamudPlugin
             case "history":
                 settingsWindow.OpenHistory(0);
                 break;
+            case "detail":
+                combatDetailWindow.OpenForCombatant(null);
+                break;
             case "logs":
                 settingsWindow.OpenHistory(2);
                 break;
+            case "replay":
+            case "import":
+                settingsWindow.OpenHistory(3);
+                break;
+            case "export":
+                HandleExportCommand(remainder);
+                break;
             case "status":
                 statusWindow.IsOpen = true;
+                break;
+            case "audio":
+                settingsWindow.OpenAudioSettings();
+                break;
+            case "tts":
+                if (string.IsNullOrWhiteSpace(remainder))
+                {
+                    settingsWindow.OpenAudioSettings();
+                }
+                else if (string.Equals(remainder, "stop", StringComparison.OrdinalIgnoreCase))
+                {
+                    nativeAudioManager.StopAll();
+                }
+                else
+                {
+                    nativeAudioManager.Speak(remainder, "command");
+                }
                 break;
             case "cactbot":
                 OpenCactbotOverlay();
@@ -1839,7 +1998,10 @@ public sealed class Plugin : IDalamudPlugin
                 break;
             case "sample":
                 LoadSampleEncounter();
-                OpenMeter();
+                if (!configuration.Meter.IsVisible)
+                {
+                    SetMeterVisible(true);
+                }
                 break;
             case "host":
                 if (configuration.SimplifiedModeEnabled)
@@ -1915,6 +2077,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void LoadSampleEncounter()
     {
+        meterService.SelectLiveEncounter();
         stateStore.UpdateCurrent(SampleEncounterFactory.Create(DateTimeOffset.UtcNow));
         logger.Information("Loaded sample encounter snapshot.");
     }
@@ -1934,7 +2097,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             if (Volatile.Read(ref pluginDisposing) == 0)
             {
-                cloudClient.ReportExternalFailure(new IOException(
+                accountClient.ReportFailure(new IOException(
                     $"无法保存当前 DACT 主配置；自动云同步已暂停。请修复写盘问题后重新保存：{ex.GetBaseException().Message}"));
             }
             logger.Error(ex, "Failed to save plugin configuration.");
@@ -2674,24 +2837,24 @@ public sealed class Plugin : IDalamudPlugin
             }
             catch (OperationCanceledException) when (cloudOperationCancellation.IsCancellationRequested)
             {
-                // Plugin unload cancels network work before disposing the HTTP client.
+                // Plugin unload cancels the request before stopping the account program.
             }
             catch (Exception ex)
             {
-                cloudClient.ReportExternalFailure(ex);
+                accountClient.ReportFailure(ex);
                 logger.Error(ex, "Cloud account operation failed.");
             }
         });
     }
 
+    private void StartAccountRequest(AccountRequest request)
+        => StartCloudOperation(token => accountClient.SendAsync(request, token));
+
     private void StartCloudUpload()
         => StartCloudOperation(token => RunCloudFileOperationAsync(
             async operationToken =>
             {
-                var uploaded = await cloudClient.UploadAsync(
-                        paths.ConfigDirectory,
-                        operationToken)
-                    .ConfigureAwait(false);
+                var uploaded = await accountBackups.UploadAsync(automatic: false, operationToken).ConfigureAwait(false);
                 if (uploaded)
                 {
                     Interlocked.Exchange(ref cloudAutoSyncDueUtcTicks, 0);
@@ -2729,7 +2892,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             return;
         }
-        if (cloudOperationGuard.IsBusy || cloudClient.Snapshot.IsBusy ||
+        if (cloudOperationGuard.IsBusy || accountClient.Snapshot.IsBusy ||
             services.Condition[Dalamud.Game.ClientState.Conditions.ConditionFlag.InCombat] ||
             !cloudRuntimeTransitionTask.IsCompletedSuccessfully ||
             Interlocked.CompareExchange(ref cloudAutoSyncRunning, 1, 0) != 0)
@@ -2754,9 +2917,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             try
             {
-                await cloudClient.AutoUploadIfChangedAsync(paths.ConfigDirectory, token)
-                    .ConfigureAwait(false);
-                if (cloudClient.Snapshot is { IsSignedIn: true, StatusIsError: true })
+                await accountBackups.UploadAsync(automatic: true, token).ConfigureAwait(false);
+                if (accountClient.Snapshot is { IsSignedIn: true, StatusIsError: true })
                 {
                     Interlocked.Exchange(
                         ref cloudAutoSyncDueUtcTicks,
@@ -2778,13 +2940,13 @@ public sealed class Plugin : IDalamudPlugin
 
     private void StartCloudRestore(string backupId)
         => StartCloudOperation(token => RunCloudFileOperationAsync(
-            operationToken => cloudClient.RestoreAsync(backupId, operationToken),
+            operationToken => accountBackups.RestoreAsync(backupId, operationToken),
             keepStoppedAfterSuccess: true,
             token));
 
     private void StartCloudRollback()
         => StartCloudOperation(token => RunCloudFileOperationAsync(
-            cloudClient.RollbackAsync,
+            accountBackups.RollbackAsync,
             keepStoppedAfterSuccess: true,
             token));
 
@@ -2870,7 +3032,7 @@ public sealed class Plugin : IDalamudPlugin
                         using var rollbackTimeout =
                             CancellationTokenSource.CreateLinkedTokenSource(shutdownToken);
                         rollbackTimeout.CancelAfter(TimeSpan.FromMinutes(1));
-                        var rolledBack = await cloudClient.RollbackAsync(rollbackTimeout.Token)
+                        var rolledBack = await accountBackups.RollbackAsync(rollbackTimeout.Token)
                             .ConfigureAwait(false);
                         if (!rolledBack)
                         {
@@ -3029,6 +3191,7 @@ public sealed class Plugin : IDalamudPlugin
                            "Restored DACT configuration JSON is empty.");
         restored.ApplyMigrations();
         configuration.RestoreFrom(restored);
+        actRuntime?.ApplyGameUiFusionSettings();
     }
 
     private async Task<string> FactoryResetCoreAsync(CancellationToken shutdownToken)
@@ -4229,7 +4392,9 @@ public sealed class Plugin : IDalamudPlugin
                 configuration.Meter.SortMode,
                 configuration.Meter.CompactMode,
                 installedPlugins,
-                discoveryError));
+                discoveryError,
+                BuildAudioRoutingDiagnosticSummary(),
+                BuildOverlayFusionDiagnosticSummary()));
     }
 
     private void ConfigureBundledPluginPermissions(bool enableFullFunctionality)
@@ -5078,8 +5243,7 @@ public sealed class Plugin : IDalamudPlugin
         await ShutdownBackgroundOperationsAsync().ConfigureAwait(false);
         friendsUi.Dispose();
         friendsNotificationSound.Dispose();
-        friendsController.Dispose();
-        cloudClient.Dispose();
+        await accountClient.StopAsync().ConfigureAwait(false);
         // The provider captures this plugin instance; drop it so an unloaded plugin is not
         // kept alive, and a reload starts from "region unknown" again.
         CloudBackupRegions.Provider = null;
@@ -5121,6 +5285,107 @@ public sealed class Plugin : IDalamudPlugin
                 cloudRuntimeCancellation = null;
             }
             cloudRuntimeTransitionGate.Dispose();
+        }
+    }
+
+    private void OnReplayLogLineForHost(
+        DateTimeOffset timestamp,
+        string rawLine,
+        string actLine)
+    {
+        if (!IsDactAccessAllowed())
+        {
+            return;
+        }
+
+        // Triggers fire on these lines with their delays, so the broker keeps refusing actions
+        // others can see for a while after the last replayed line (see HandleHostCommandAsync).
+        Volatile.Write(ref replayHostGuardUntil, Environment.TickCount64 + 30_000);
+        hostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
+        genericHostSupervisor.PublishLog(timestamp, rawLine, actLine, isImport: false);
+    }
+
+    // Host commands that reach other players or press keys in the game. While a replay feeds
+    // the Hosts, triggers reacting to an old fight must not run them in the real one; local
+    // speech and drawings stay allowed so the replay can still be checked.
+    private static bool IsReplayBlockedHostCommand(string command)
+        => command is "postnamazu.chat" or "postnamazu.mark" or "postnamazu.place" or
+            "postnamazu.preset" or "postnamazu.sendkey";
+
+    private void SendEncounterSummaryToChat(
+        Encounter encounter,
+        GameChatChannel channel,
+        EncounterExportPreset preset)
+    {
+        var commands = EncounterTextExporter.BuildChatCommands(
+            encounter,
+            configuration.Meter,
+            text,
+            channel,
+            zoneNameLocalizer.Localize,
+            preset,
+            configuration.Meter.ExportCustomTemplate,
+            configuration.Meter.ExportCustomRowTemplate);
+        if (commands.Count > 0)
+        {
+            _ = chatExportSender.SendCommandsAsync(commands);
+        }
+    }
+
+    private void HandleExportCommand(string target)
+    {
+        var encounter = meterService.DisplayEncounter;
+        if (encounter is null)
+        {
+            logger.Warning("No encounter data available to export.");
+            return;
+        }
+
+        var arg = target.Trim().ToLowerInvariant();
+        switch (arg)
+        {
+            case "e":
+            case "echo":
+                SendEncounterSummaryToChat(encounter, GameChatChannel.Echo, EncounterExportPreset.PartySummary);
+                break;
+            case "p":
+            case "party":
+            case "a":
+            case "alliance":
+            case "fc":
+                // Only Echo is sent (see EncounterTextExporter.IsAllowedChatCommand); say so in
+                // the player's own echo instead of silently doing nothing.
+                services.ChatGui.Print(text.Get(
+                    "DACT 不会把战斗数据发到小队、团队或部队频道。可以用 /dact export e 发到默语，或在统计窗口的导出菜单里复制文字。",
+                    "DACT does not post combat numbers to party, alliance or FC chat. Use /dact export e for Echo, or copy the text from the meter's export menu."));
+                break;
+            case "self":
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.SelfOnly));
+                break;
+            case "full":
+            case "multiline":
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.PartyMultiline));
+                break;
+            default:
+                ImGui.SetClipboardText(EncounterTextExporter.Format(
+                    encounter,
+                    configuration.Meter,
+                    text,
+                    zoneNameLocalizer.Localize,
+                    EncounterExportPreset.PartySummary,
+                    configuration.Meter.ExportCustomTemplate,
+                    configuration.Meter.ExportCustomRowTemplate));
+                break;
         }
     }
 
@@ -5217,16 +5482,41 @@ public sealed class Plugin : IDalamudPlugin
         }
     }
 
+    private bool IsFoxTtsAvailableInSharedHost()
+    {
+        if (!hostSupervisor.IsRunning ||
+            configuration.DisabledActPluginIds.Contains("act.foxtts"))
+        {
+            return false;
+        }
+
+        var stages = hostSupervisor.Snapshot.PluginStages;
+        var hasFoxFailure = stages.Any(static stage =>
+            string.Equals(stage.PluginId, "act.foxtts", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(stage.State, "Failed", StringComparison.OrdinalIgnoreCase));
+        return !hasFoxFailure;
+    }
+
+    private string BuildAudioRoutingDiagnosticSummary()
+    {
+        var telemetry = nativeAudioManager.GetTelemetry();
+        return $"configured={telemetry.ConfiguredBackend}; effective={telemetry.EffectiveBackendName}; " +
+               $"edgeTts=(installed={telemetry.EdgeTtsStatus.IsInstalled},loaded={telemetry.EdgeTtsStatus.IsLoaded},ipc={telemetry.EdgeTtsStatus.IsIpcReady}); " +
+               $"foxTtsAvailable={telemetry.FoxTtsAvailable}; device={telemetry.SelectedDeviceName}; " +
+               $"fallbackDevice={telemetry.UsingFallbackDevice}; queue={telemetry.PendingQueueCount}; " +
+               $"lastEngine={telemetry.LastEngineUsed ?? "none"}; lastError={telemetry.LastError ?? "none"}";
+    }
+
     private void OnMatchaTtsRequested(object? sender, HostTtsRequest request)
     {
         if (!IsDactAccessAllowed())
         {
             return;
         }
-        if (!hostSupervisor.RequestTts(request.Text, "matcha"))
+        if (!nativeAudioManager.Speak(request.Text, "matcha"))
         {
             logger.Warning(
-                "Matcha TTS request was not accepted by the shared ACT Host; other extensions remain unaffected.");
+                "Matcha TTS request could not be handled by any configured audio/TTS backend.");
         }
     }
 
@@ -5240,10 +5530,10 @@ public sealed class Plugin : IDalamudPlugin
         {
             return;
         }
-        if (!hostSupervisor.RequestTts(request.Text, request.Source))
+        if (!nativeAudioManager.Speak(request.Text, request.Source))
         {
             logger.Warning(
-                "A generic ACT plugin requested TTS, but the shared Host has no available TTS provider.");
+                "A generic ACT plugin requested TTS, but no configured audio/TTS backend handled it.");
         }
     }
 
@@ -5294,6 +5584,10 @@ public sealed class Plugin : IDalamudPlugin
 
     private void OnEncounterChangedForHost(bool finished)
     {
+        if (!finished)
+        {
+            logReplayController.NotifyLiveCombatStarted();
+        }
         if (!IsDactAccessAllowed())
         {
             return;
@@ -5312,15 +5606,15 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         SynchronizeCloudAuthenticationState();
-        var skinAccount = cloudClient.Snapshot;
+        var skinAccount = accountClient.Snapshot;
         if (skinAccount is { CanUseDact: true, UltimateSkinsUnlocked: false, SkinAccountId: { } skinAccountId } &&
             ultimateClearState.CompletedDuty() is > 0 and var completedUltimate)
-            cloudClient.ObserveUltimateClear(skinAccountId, completedUltimate);
+            accountClient.ObserveUltimateClear(skinAccountId, completedUltimate);
         if (Environment.TickCount64 >= nextFriendDutyCheck)
         {
             nextFriendDutyCheck = Environment.TickCount64 + 500;
-            if (cloudClient.FriendDutySharingSession is { } sharingSession)
-                cloudClient.SetFriendDutyActivity(sharingSession, friendDutyProvider.Read(services.ClientState, services.Condition));
+            if (accountClient.DutySharing)
+                accountClient.ShareDuty(friendDutyProvider.Read(services.ClientState, services.Condition));
         }
         TryStopParserForCloudBanOnFrameworkThread();
         overlayHotkeys.DispatchPending(HandleOverlayHotkey);
@@ -5695,27 +5989,42 @@ public sealed class Plugin : IDalamudPlugin
                     "DACT access is banned.");
                 return;
             }
+            if (Environment.TickCount64 < Volatile.Read(ref replayHostGuardUntil) &&
+                IsReplayBlockedHostCommand(invocation.Request.Command))
+            {
+                logger.Warning(
+                    $"ACT Host command broker refused plugin={invocation.Request.PluginId} " +
+                    $"action={invocation.Request.Command} during offline log replay.");
+                hostSupervisor.ReplyCommand(
+                    invocation.CorrelationId,
+                    false,
+                    "replay",
+                    "Blocked while an offline log replay feeds the ACT Host.");
+                return;
+            }
+
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(2));
             string? resultDetail = null;
             switch (invocation.Request.Command)
             {
                 case "tts":
-                    if (!string.Equals(
-                            invocation.Request.PluginId,
-                            "triggernometry",
-                            StringComparison.OrdinalIgnoreCase))
+                    var ttsPluginId = invocation.Request.PluginId;
+                    var isAllowedTtsPlugin =
+                        string.Equals(ttsPluginId, "triggernometry", StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(ttsPluginId, "silverdasher", StringComparison.OrdinalIgnoreCase);
+                    if (!isAllowedTtsPlugin)
                     {
                         throw new UnauthorizedAccessException(
-                            "Only Triggernometry may request the TTS broker capability.");
+                            "Only Triggernometry or SilverDasher may request the TTS broker capability.");
                     }
 
                     if (!configuration.IsActCapabilityAllowed(
-                            "triggernometry",
+                            ttsPluginId,
                             ActCapability.TextToSpeech))
                     {
                         throw new UnauthorizedAccessException(
-                            "Triggernometry TTS capability is denied.");
+                            $"{ttsPluginId} TTS capability is denied.");
                     }
 
                     if (!invocation.Request.Arguments.TryGetValue("text", out var speech) ||
@@ -5724,9 +6033,10 @@ public sealed class Plugin : IDalamudPlugin
                         throw new InvalidDataException("TTS payload is invalid.");
                     }
 
-                    // Authorization remains game-side, while the actual FoxTTS callback
-                    // stays in the disposable external Host. A blocked/native TTS provider
-                    // can therefore be recovered by killing the Host without freezing FFXIV.
+                    if (nativeAudioManager.TryHandleTriggernometryTts(speech, ttsPluginId.ToLowerInvariant()))
+                    {
+                        resultDetail = HostMessageTypes.TtsHandledByGameDetail;
+                    }
                     break;
                 case "triggernometry.overlay":
                     if (!string.Equals(
@@ -6060,6 +6370,77 @@ public sealed class Plugin : IDalamudPlugin
         StartBackgroundOperation(() => ApplyGameRegionChangeAsync(selection));
     }
 
+    private string FormatOverlayFusionStatus()
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        if (fusion.RenderMode != OverlayRenderMode.NativeInGame)
+        {
+            return string.Empty;
+        }
+
+        var active = inGameOverlayRenderer.ActiveNativeWindowCount;
+        if (lastFusionDecision.Reason == GameUiFusionReason.None)
+        {
+            return text.Format(
+                $"已融合 {active} 个窗口",
+                $"{active} native window(s)");
+        }
+
+        var reason = GameUiFusionPolicy.DescribeReason(lastFusionDecision.Reason, text);
+        return text.Format(
+            $"已融合 {active} 个窗口 · {reason}",
+            $"{active} native window(s) · {reason}");
+    }
+
+    private string BuildOverlayFusionDiagnosticSummary()
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        return $"mode={fusion.RenderMode}; nativeCactbot={fusion.NativeCactbotRaidboss}; " +
+               $"fps={fusion.OffscreenOverlayTargetFps}; activeNativeWindows={inGameOverlayRenderer.ActiveNativeWindowCount}; " +
+               $"activeTextures={inGameOverlayRenderer.ActiveTextureCount}; fusionReason={lastFusionDecision.Reason}";
+    }
+
+    private void ApplyOverlayFusionSettings(bool requiresOverlayRestart)
+    {
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        fusion.Normalize();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusion);
+        actRuntime.ApplyGameUiFusionSettings();
+        UpdateHtmlOverlaySuppression(DateTimeOffset.UtcNow, force: true);
+        SaveConfiguration();
+
+        if (!requiresOverlayRestart)
+        {
+            return;
+        }
+
+        logger.Information($"Overlay render mode changed to {fusion.RenderMode}; restarting overlay runtime if running.");
+        var previouslyVisibleOverlays = configuration.OverlayWindows
+            .Where(static pair => pair.Value.IsVisible)
+            .Select(static pair => pair.Key)
+            .ToArray();
+        StartBackgroundOperation(async () =>
+        {
+            if (parserEngine.Status.State == ParserState.Running)
+            {
+                await parserEngine.RestartAsync(CancellationToken.None).ConfigureAwait(false);
+                if (previouslyVisibleOverlays.Length > 0 && Volatile.Read(ref pluginDisposing) == 0)
+                {
+                    await services.Framework.RunOnFrameworkThread(() =>
+                    {
+                        foreach (var overlayName in previouslyVisibleOverlays)
+                        {
+                            if (!configuration.GetOverlayWindowSettings(overlayName).IsVisible)
+                            {
+                                actRuntime.ShowHtmlOverlay(overlayName);
+                            }
+                        }
+                    }).ConfigureAwait(false);
+                }
+            }
+        });
+    }
+
     private async Task ApplyGameRegionChangeAsync(GameRegionSelection requestedSelection)
     {
         if (!IsDactAccessAllowed())
@@ -6177,9 +6558,25 @@ public sealed class Plugin : IDalamudPlugin
         }
 
         nextForegroundCheckAt = now.AddMilliseconds(100);
-        var focusSuppressed = configuration.HideHtmlOverlaysWhenGameUnfocused &&
+        var fusion = configuration.OverlayFusion ??= new GameUiFusionSettings();
+        GameUiFusionPolicy.SyncDalamudUiHideFlags(services.PluginInterface.UiBuilder, fusion);
+        // Evaluate GameUiFusionPolicy on Framework.Update as well as DrawCore so cutscene /
+        // GPose / ScrollLock suppression still updates when Dalamud skips Draw().
+        var fusionContext = GameUiFusionPolicy.Capture(
+            services.Condition,
+            services.ClientState,
+            gameGui,
+            services.PluginInterface.UiBuilder);
+        var fusionDecision = GameUiFusionPolicy.Evaluate(fusion, fusionContext);
+        lastFusionDecision = fusionDecision;
+        // Native in-game overlays render inside the game framebuffer and never float over
+        // other desktop apps, so OS foreground focus suppression only applies to legacy WinForms.
+        var focusSuppressed = fusion.RenderMode == OverlayRenderMode.LegacyWinForms &&
+                              configuration.HideHtmlOverlaysWhenGameUnfocused &&
                               !GameForegroundDetector.IsCurrentProcessForeground();
-        var shouldSuppress = configuration.SimplifiedModeEnabled || focusSuppressed;
+        var shouldSuppress = configuration.SimplifiedModeEnabled ||
+                             focusSuppressed ||
+                             fusionDecision.SuppressOverlays;
         if (!force && shouldSuppress == htmlOverlaySuppressionApplied)
         {
             return;

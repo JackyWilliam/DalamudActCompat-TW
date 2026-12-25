@@ -178,7 +178,7 @@ internal static class HelpScreenshotGenerator
                 Username: account.SignedIn ? "WarriorOfLight" : null,
                 SessionExpiresAt: account.SignedIn ? DateTimeOffset.UtcNow.AddDays(30) : null, Backups: [],
                 StatusMessage: string.Empty, StatusIsError: false, RecoveryKeyToSave: null,
-                RestorePreview: null, LastRollbackPath: null, HasSavedRecoveryKey: account.SignedIn,
+                LastRollbackPath: null, HasSavedRecoveryKey: account.SignedIn,
                 Recovery: account.SignedIn
                     ? new CloudRecoveryStatus(Available: true, Protected: account.DiscordBound,
                         DiscordBound: account.DiscordBound, BoundAccounts: account.DiscordBound ? 1 : 0, DiscordAvailable: true)
@@ -194,7 +194,7 @@ internal static class HelpScreenshotGenerator
             ("triggernometry", "Triggernometry CN Maintained Edition", "2.4.3.0", true),
             ("postnamazu", "PostNamazu", "1.3.6.6", true),
             ("act.foxtts", "ACT.FoxTTS", "3.3.1.189", true),
-            ("silverdasher", "银山雀儿 / SilverDasher", "0.6.0.4", false),
+            ("silverdasher", "银山雀儿 / SilverDasher", "0.7.0.1", false),
 #if !DACT_TAIWAN
             // The Taiwan package ships no Matcha, so its pictures must not count one.
             ("matcha", "抹茶 / Cafe.Matcha", "26.9.26.1753", true),

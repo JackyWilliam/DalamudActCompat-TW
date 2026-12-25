@@ -1,5 +1,6 @@
 using Dalamud.Configuration;
 using DalamudActCompat.ActRuntime;
+using DalamudActCompat.Audio;
 using DalamudActCompat.Meter;
 using DalamudActCompat.Compatibility.PluginHost;
 using DalamudActCompat.Encounters;
@@ -69,6 +70,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
 
     public bool HideHtmlOverlaysWhenGameUnfocused { get; set; } = true;
 
+    public GameUiFusionSettings OverlayFusion { get; set; } = new();
+
     public bool SimplifiedModeEnabled { get; set; }
 
     public int LauncherButtonSize { get; set; } = 80;
@@ -106,6 +109,9 @@ public sealed class PluginConfiguration : IPluginConfiguration
     // AI 助手: off by default. The API key never lives here (see AiKeyStore), so it stays out of
     // the configuration file and cloud sync.
     public DalamudActCompat.Ai.AiSettings Ai { get; set; } = new();
+
+    // Native audio / TTS management and independent WASAPI device routing (EdgeTTS.Dalamud compatible).
+    public AudioSettings Audio { get; set; } = new();
 
     public UiSkinSettings Appearance { get; set; } = new();
 
@@ -146,11 +152,23 @@ public sealed class PluginConfiguration : IPluginConfiguration
             ParserScope = ParserScope.Auto;
             changed = true;
         }
+        if (OverlayFusion is null)
+        {
+            OverlayFusion = new();
+            changed = true;
+        }
+        changed |= OverlayFusion.Normalize();
         if (Appearance is null)
         {
             Appearance = new();
             changed = true;
         }
+        if (Audio is null)
+        {
+            Audio = new AudioSettings();
+            changed = true;
+        }
+        changed |= Audio.Normalize();
         changed |= Appearance.Normalize();
         DisabledActPluginIds = new HashSet<string>(
             DisabledActPluginIds ?? [],
@@ -308,6 +326,7 @@ public sealed class PluginConfiguration : IPluginConfiguration
             // Existing users keep the classic meter while the new visibility policy starts
             // enabled exactly like a fresh install; simplified mode remains opt-in.
             HideHtmlOverlaysWhenGameUnfocused = true;
+            OverlayFusion = new GameUiFusionSettings();
             SimplifiedModeEnabled = false;
             Version = 10;
             changed = true;
@@ -415,6 +434,8 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ShowLauncherButton = true;
         SplashAnimation = SplashAnimationMode.FirstOpenPerLaunch;
         HideHtmlOverlaysWhenGameUnfocused = true;
+        Audio = new AudioSettings();
+        OverlayFusion = new GameUiFusionSettings();
         SimplifiedModeEnabled = false;
         LauncherButtonSize = 80;
         LauncherPositionX = 80;
@@ -462,6 +483,10 @@ public sealed class PluginConfiguration : IPluginConfiguration
         ShowLauncherButton = snapshot.ShowLauncherButton;
         SplashAnimation = snapshot.SplashAnimation;
         HideHtmlOverlaysWhenGameUnfocused = snapshot.HideHtmlOverlaysWhenGameUnfocused;
+        Audio = (snapshot.Audio ?? new AudioSettings()).Clone();
+        Audio.Normalize();
+        OverlayFusion = (snapshot.OverlayFusion ?? new GameUiFusionSettings()).Clone();
+        OverlayFusion.Normalize();
         SimplifiedModeEnabled = snapshot.SimplifiedModeEnabled;
         LauncherButtonSize = snapshot.LauncherButtonSize;
         LauncherPositionX = snapshot.LauncherPositionX;

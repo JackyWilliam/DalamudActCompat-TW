@@ -17,7 +17,7 @@ Unscrambler.XIV 7.56.1 和 FFXIV_ACT_Plugin 3.0.3.1。
 外掛會明確提示兜底解析不保證 FF Logs 排名有效，不再靜默生成看似安全的上傳日誌。
 
 Triggernometry 中文維護版 2.2.0.1、ACT.FoxTTS 3.3.1.189、PostNamazu
-1.3.6.6、SilverDasher 0.6.0.4 和 Cafe.Matcha 26.8.12.1622 隨本外掛釋出。
+1.3.6.6、SilverDasher 0.7.0.1 和 Cafe.Matcha 26.8.12.1622 隨本外掛釋出。
 首次安裝，以及隨包或線上 DLL 的版本/雜湊實際變化後，
 遊戲內會彈出告知視窗，展示 DLL 作者、當前維護者、版本、許可證、專案網址、
 原始碼網址、DLL 實際下載網址和 SHA-256；視窗不會自動開啟網頁，未確認時不會載入
@@ -45,7 +45,7 @@ DLL，不是官方發佈包：仿生石 v0.1.0.0 需要的呼叫排程器在上�
 | PostNamazu | [Natsukage/PostNamazu](https://github.com/Natsukage/PostNamazu) | `PostNamazu.dll` 或作者 ZIP；普通 ACT 外掛，同時聯動 FFXIV_ACT_Plugin、OverlayPlugin、Triggernometry | 在原共享 Host 中執行；程式集、`InitPlugin`、ACT/FFXIV facade、日誌、Clipboard 和語義命令 Broker 分階段顯示狀態。“複製日誌”只在 UI 執行緒快照，拼接和 Clipboard 重試轉到有界 STA 佇列。任意地址讀寫/`calli` 已禁止；遊戲命令預設拒絕，等待遊戲內逐動作驗收 |
 | ACT.FoxTTS | [Noisyfox/ACT.FoxTTS](https://github.com/Noisyfox/ACT.FoxTTS) | 當前官方 Release 為 7z，解壓後選擇 `ACT.FoxTTS.dll`；普通 ACT 外掛 | 在原共享 Host 中執行並可載入；音訊裝置和所選網路語音後端等待遊戲內實測 |
 | Triggernometry 中文維護版 | [MnFeN/Triggernometry](https://github.com/MnFeN/Triggernometry) | `Triggernometry.dll` + `*.triglations.xml`；普通 ACT 外掛 | 在原共享 Host 中執行；離線真實 DLL 已驗證配置讀取、標準日誌、網路等價事件、區域限制、戰鬥開始/結束、正則、遊戲側 TTS 授權和 Host 內輸出排程閉環。管理員狀態保持真實，普通許可權能力改為說明；網路、外部程式和高風險指令碼預設拒絕；實際音訊裝置輸出仍待遊戲內手測 |
-| SilverDasher | FFCafe / The Players | 經授權隨包的完整 `0.6.0.4` 包 | 預設關閉；使用者啟用後在原共享 Host 中最後載入。通知、日誌、TTS、訂閱和受控記憶體相容橋已接入 |
+| SilverDasher | FFCafe / The Players | 經授權隨包的完整 `0.7.0.1` 包 | 預設關閉；使用者啟用後在原共享 Host 中最後載入。通知、日誌、TTS、訂閱和受控記憶體相容橋已接入 |
 | Cafe.Matcha | [thewakingsands/matcha](https://github.com/thewakingsands/matcha) | 精確原始碼提交 `6cf242b` 加公開 DACT 相容補丁；完整包與入口 DLL 雙雜湊固定 | 預設啟用；嚴格在共享 Host 外掛之後啟動，單獨執行於第二個 Host，擁有獨立 IPC、收發包有界佇列、許可權快照、停止和重啟入口 |
 | Triggernometry 原版 | [paissaheavyindustries/Triggernometry](https://github.com/paissaheavyindustries/Triggernometry) | Release ZIP；普通 ACT 外掛 | 僅保留相容基線，不作為中文使用者首選來源 |
 

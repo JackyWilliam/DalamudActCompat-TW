@@ -47,15 +47,15 @@ Dalamud ACT Compat（簡稱 DACT）把 `FFXIV_ACT_Plugin`、`OverlayPlugin` 和�
 https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/repo/pluginmaster.json
 ```
 
-接著輸入 `/xlplugins`，重新整理後搜尋 **DACT (TW)** 並安裝。此網址也用於後續更新；目前提供 **1.0.2.1 測試候選版**，預設繁體中文，不包含 Matcha，台服遊戲內驗收仍待完成。
+接著輸入 `/xlplugins`，重新整理後搜尋 **DACT (TW)** 並安裝。此網址也用於後續更新；目前提供 **1.0.2.5 測試候選版**，預設繁體中文，不包含 Matcha，台服遊戲內驗收仍待完成。
 
-也可從 [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.2.1) 取得完整候選包，或執行 `tools/build-taiwan.ps1` 自行構建。此訂閱僅適用於鎖定的台服 API 13 客戶端，不與國服訂閱混用。
+也可從 [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.2.5) 取得完整候選包，或執行 `tools/build-taiwan.ps1` 自行構建。此訂閱僅適用於鎖定的台服 API 13 客戶端，不與國服訂閱混用。
 
 測試前請閱讀[台服構建說明](docs/taiwan-build.md)。歷史國服版本修復工具不適用於此台服構建。
 
 ### 2. 獲取一次性啟用碼
 
-註冊 DACT 帳號需要一次性啟用碼，可以自助領取：加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，在右側成員列表的 Bot 分組找到 DACT 並私訊，輸入 `/dact` 後點第一個按鈕「获取激活码」。領碼需要 Discord 帳號註冊滿 30 天；每個 Discord 只能用領來的碼註冊一個帳號，而且這個帳號之後只能綁定領碼的那個 Discord，所以領來的碼轉給別人也用不了。
+註冊 DACT 帳號需要一次性啟用碼，可以自助領取：加入 [Discord 伺服器](https://discord.gg/mZHFwXe7Gk)，在右側成員列表的 Bot 分組找到 DACT 並私訊，輸入 `/dact-code` 領取（也可以輸入 `/dact` 後點第一個按鈕「获取激活码」）。領碼需要 Discord 帳號註冊滿 30 天；每個 Discord 只能用領來的碼註冊一個帳號，而且這個帳號之後只能綁定領碼的那個 Discord，所以領來的碼轉給別人也用不了。
 
 達不到條件的，可以加入 QQ 群 **1098561701** 找群主領取，或向已有帳號的朋友要邀請碼。
 
@@ -190,7 +190,7 @@ FFXIV / Dalamud 程序
 └─ DACT (TW)
    ├─ FFXIV_ACT_Plugin + OverlayPlugin
    ├─ 控制中心、戰鬥統計、戰鬥記錄與懸浮窗
-   ├─ 帳號、邀請和本機加密的雲配置同步
+   ├─ 帳號、好友和雲同步的介面 ── 本機管道 ── DactAccount.exe（獨立程序，不開源）
    └─ 有界 IPC
       ├─ 共享 Host：Triggernometry / PostNamazu / FoxTTS / SilverDasher
       └─ 通用 Host：使用者匯入的相容 ACT 擴充套件
@@ -214,4 +214,4 @@ cd DalamudActCompat-TW
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 釋出。隨包第三方元件分別遵循各自許可證；詳情見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和釋出包內的 `LICENSES/` 目錄。
+Dalamud ACT Compat 以 [GPL-3.0](LICENSE.md) 釋出。登入、好友聊天和雲端備份由獨立程式 `DactAccount.exe` 完成，它不開源，也不在 GPL-3.0 範圍內，見[說明](docs/account-program.md)和它的[許可證](vendor/DactAccount/LICENSE.txt)。隨包第三方元件分別遵循各自許可證；詳情見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和釋出包內的 `LICENSES/` 目錄。

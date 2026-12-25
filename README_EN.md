@@ -45,15 +45,15 @@ In the Taiwan client, open `/xlsettings` and add this URL under Experimental →
 https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/repo/pluginmaster.json
 ```
 
-Open `/xlplugins`, refresh, and install **DACT (TW)**. The same URL supplies future updates. It currently serves the **1.0.2.1 test candidate**, defaults to Traditional Chinese, and excludes Matcha. Taiwan in-game acceptance is still pending.
+Open `/xlplugins`, refresh, and install **DACT (TW)**. The same URL supplies future updates. It currently serves the **1.0.2.5 test candidate**, defaults to Traditional Chinese, and excludes Matcha. Taiwan in-game acceptance is still pending.
 
-The full package is also available from [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.2.1), or build it with `tools/build-taiwan.ps1`. This repository requires the pinned Taiwan API 13 client; do not mix it with the CN repository.
+The full package is also available from [GitHub Release](https://github.com/JackyWilliam/DalamudActCompat-TW/releases/tag/v1.0.2.5), or build it with `tools/build-taiwan.ps1`. This repository requires the pinned Taiwan API 13 client; do not mix it with the CN repository.
 
 See [Taiwan build notes](docs/taiwan-build.md) before testing. Do not use the historical CN repair utility for this build.
 
 ### 2. Obtain a one-time activation key
 
-Registering a DACT account requires a one-time activation key, which you can claim yourself: join the [Discord server](https://discord.gg/mZHFwXe7Gk), message the DACT bot (listed under Bot on the right), run `/dact` and press the first button, 获取激活码 (Get activation key). Your Discord account must be at least 30 days old. Each Discord can register one account with a claimed key, and that account can only be linked to the Discord that claimed it, so a claimed key is useless to anyone else.
+Registering a DACT account requires a one-time activation key, which you can claim yourself: join the [Discord server](https://discord.gg/mZHFwXe7Gk), message the DACT bot (listed under Bot on the right), and run `/dact-code` (or run `/dact` and press the first button, 获取激活码, Get activation key). Your Discord account must be at least 30 days old. Each Discord can register one account with a claimed key, and that account can only be linked to the Discord that claimed it, so a claimed key is useless to anyone else.
 
 If you do not meet that, join QQ group **1098561701** and ask the owner, or ask a friend who already has an account for an invitation.
 
@@ -188,7 +188,7 @@ FFXIV / Dalamud process
 └─ DACT (TW)
    ├─ FFXIV_ACT_Plugin + OverlayPlugin
    ├─ Control Center, Combat Meter, encounter history, and overlays
-   ├─ accounts, invitations, and locally encrypted cloud configuration sync
+   ├─ account, friends, and cloud sync UI ── local pipe ── DactAccount.exe (separate process, closed source)
    └─ bounded IPC
       ├─ Shared Host: Triggernometry / PostNamazu / FoxTTS / SilverDasher
       └─ Generic Host: compatible user-imported ACT extensions
@@ -212,4 +212,4 @@ See [Taiwan build notes](docs/taiwan-build.md) for sources, SHA-256 pins, test c
 
 Copyright (C) 2026 DalamudActCompat contributors.
 
-Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.
+Dalamud ACT Compat is distributed under [GPL-3.0](LICENSE.md). Sign-in, friends chat, and cloud backup run in a separate program, `DactAccount.exe`, which is closed source and not covered by GPL-3.0; see [its description (Chinese)](docs/account-program.md) and [its license](vendor/DactAccount/LICENSE.txt). Bundled third-party components remain under their respective licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the `LICENSES/` directory in release archives.
