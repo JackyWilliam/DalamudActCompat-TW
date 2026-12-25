@@ -100,8 +100,8 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
         var supportsStop = false;
         try
         {
-            ipcReady = speakSubscriber.HasAction || speakWithOptionsModernSubscriber.HasAction;
-            supportsStop = stopSubscriber.HasAction;
+            ipcReady = CallGateState.HasAction(speakSubscriber) || CallGateState.HasAction(speakWithOptionsModernSubscriber);
+            supportsStop = CallGateState.HasAction(stopSubscriber);
         }
         catch
         {
@@ -142,7 +142,7 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
                 return new EdgeTtsSpeakResult(true);
             }
 
-            if (synthesizeAsyncSubscriber.HasFunction)
+            if (CallGateState.HasFunction(synthesizeAsyncSubscriber))
             {
                 var task = synthesizeAsyncSubscriber.InvokeFunc(text, timeoutCts.Token);
                 if (task is not null)
@@ -151,13 +151,13 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
                 }
             }
 
-            if (speakSubscriber.HasAction)
+            if (CallGateState.HasAction(speakSubscriber))
             {
                 speakSubscriber.InvokeAction(text);
                 return new EdgeTtsSpeakResult(true);
             }
 
-            if (speakWithOptionsModernSubscriber.HasAction)
+            if (CallGateState.HasAction(speakWithOptionsModernSubscriber))
             {
                 InvokeSpeakWithOptions(text, null, null, null);
                 return new EdgeTtsSpeakResult(true);
@@ -199,7 +199,7 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
     {
         try
         {
-            if (stopSubscriber.HasAction)
+            if (CallGateState.HasAction(stopSubscriber))
             {
                 stopSubscriber.InvokeAction();
             }
@@ -233,9 +233,9 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
         int? volume,
         CancellationToken cancellationToken)
     {
-        if (!synthesizeWithOptionsModernSubscriber.HasFunction)
+        if (!CallGateState.HasFunction(synthesizeWithOptionsModernSubscriber))
         {
-            if (synthesizeAsyncSubscriber.HasFunction)
+            if (CallGateState.HasFunction(synthesizeAsyncSubscriber))
             {
                 var fallbackTask = synthesizeAsyncSubscriber.InvokeFunc(text, cancellationToken);
                 if (fallbackTask is not null)
@@ -268,7 +268,7 @@ public sealed class EdgeTtsDalamudClient : IEdgeTtsBridge
 
     private void InvokeSpeakWithOptions(string text, int? speed, int? pitch, int? volume)
     {
-        if (!speakWithOptionsModernSubscriber.HasAction)
+        if (!CallGateState.HasAction(speakWithOptionsModernSubscriber))
         {
             speakSubscriber.InvokeAction(text);
             return;
