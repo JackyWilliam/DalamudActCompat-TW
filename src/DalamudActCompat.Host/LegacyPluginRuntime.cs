@@ -1148,6 +1148,7 @@ internal sealed class LegacyPluginHandle : IDisposable
                 if (id == "triggernometry")
                 {
                     LegacyAssemblyRewriter.RegisterTriggernometryPictoAct(loadContext);
+                    HostPluginBridge.MarkTriggernometryStarted();
                     Console.WriteLine(DescribeTriggernometryState(instance));
                 }
 

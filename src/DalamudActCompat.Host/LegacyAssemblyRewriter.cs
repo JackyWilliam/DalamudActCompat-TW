@@ -2003,6 +2003,7 @@ public static partial class LegacyAssemblyRewriter
         WrapTriggernometryLogOrdering(module);
         UseTriggernometryEventTime(module);
         UseFallbackDnsForTriggernometry(module);
+        KeepTriggernometryStartupUnattended(module);
         ObserveTriggernometryDrawingPipeline(module);
 
         var repositoryUpdate = module.Types
