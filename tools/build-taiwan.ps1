@@ -63,7 +63,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead($package)
     try {
         $groups = [ordered]@{}
-        foreach ($group in @('host', 'BundledCactbot', 'BundledActPlugins')) {
+        foreach ($group in @('host', 'BundledCactbot', 'BundledActPlugins', 'account')) {
             $files = @($archive.Entries | Where-Object { $_.FullName.Replace('\', '/').StartsWith("$group/") -and $_.Name } | Sort-Object FullName)
             if ($files.Count -eq 0) { throw "Taiwan package is missing resource group: $group" }
             $records = @()
@@ -74,6 +74,9 @@ try {
                     if ($relative -eq 'System.Speech.dll') {
                         $source = "src/DalamudActCompat.Host/bin/Release/$tfm/runtimes/win/lib/net9.0/System.Speech.dll"
                     }
+                } elseif ($group -eq 'account') {
+                    # Closed source: shipped exactly as compiled in its own repository.
+                    $source = "vendor/DactAccount/$relative"
                 } else { $source = "vendor/$group/$relative" }
                 $stream = $entry.Open()
                 try { $entryHash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant() }
@@ -88,6 +91,12 @@ try {
             try { $contentHash = [Convert]::ToHexString($algorithm.ComputeHash([Text.Encoding]::UTF8.GetBytes($content))).ToLowerInvariant() }
             finally { $algorithm.Dispose() }
             $groups[$group] = [ordered]@{ contentSha256 = $contentHash; files = $records }
+        }
+        # The plugin refuses an account program whose checksum differs from the lock file, and then
+        # nobody can sign in, so a mismatch must stop the build here.
+        $accountLock = Get-Content -LiteralPath 'vendor/DactAccount/account.lock.json' -Raw | ConvertFrom-Json
+        if (($groups['account'].files | Where-Object path -eq $accountLock.relativeArchive).sha256 -ne $accountLock.sha256) {
+            throw 'Taiwan account program is missing or does not match its lock file.'
         }
         $names = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
         if ($names -notcontains 'host/DalamudActCompat.Host.dll' -or

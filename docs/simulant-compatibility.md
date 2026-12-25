@@ -1,6 +1,6 @@
 # Simulant（仿生石）相容適配
 
-DACT 只提供使用者自行匯入的 Simulant 的執行時適配（0.4.3.0 起支援 v0.0.4.2，台服 1.0.0.11 起增加 v0.1.0.0，台服 1.0.2.0 起增加 v0.4.0.0）。未安裝時不顯示入口、推薦或專屬許可權項；產品不下載、不捆綁 Simulant。
+DACT 只提供使用者自行匯入的 Simulant 的執行時適配（0.4.3.0 起支援 v0.0.4.2，台服 1.0.0.11 起增加 v0.1.0.0，台服 1.0.2.0 起增加 v0.4.0.0，台服 1.0.2.1 之後增加 v0.5.0.0）。未安裝時不顯示入口、推薦或專屬許可權項；產品不下載、不捆綁 Simulant。
 
 ## 使用者手動匯入
 
@@ -113,6 +113,21 @@ DACT 依組件版本（`0.4.0.0`）走獨立適配分支，同時保留 `v0.0.4.
 - Host 在只啟用 Simulant（未啟用 Triggernometry）時也會掛上空的 `BeforeLogLineRead` 訂閱，確保 `/e sim ...` 默語指令能透過 `OnLogLineRead` 到達 `SimCommandListener`。
 - 2026-11-27 國服本機遊戲內實測（Debug 建置載入 `Simulant.dll` v0.4.0.0）：成功完成彈窗授權、預先載入 `SimuMagic` ACL 墊片、儲存設定至 DACT 的 `Config\Simulant.config.xml`、載入區域 1122 / 1238 並執行預設模擬（如 U7a P13 / P22），期間沒有 Simulant 錯誤或閃退。台服用戶端尚未實測。
 - `GenerateActLogs`（實驗性模擬 ACT 日誌）在離線冒煙測試中已驗證依 `ParseMediator` 格式派發至 `FormActMain.OnLogLineRead`，尚未在遊戲內實測開啟該選項後的觸發器連動。
+
+## v0.5.0.0（已適配；離線驗證與國服本機遊戲內實測通過，台服尚未實測）
+
+上游 v0.5.0.0（DLL 5,427,200 位元組，SHA-256
+`F3F1691BDB2378CFD46D4A433FBFA95B6DB663EEDA449D1E45F76F4001512698`）沿用獨立 `SimuMagic`、磁碟 EXE 掃描與 Lumina 讀取架構，但將防火牆重構為統一的 `Simulant.Game.Patch` 抽象，新增 `SendZonePacketFuncPtr` / `SendZonePacketImmediateFuncPtr` 共用發包程式碼空洞（4,496 位元組，含技能請求採集佇列），並在離線練習檢查中透過 `System.Management`（WMI）偵測 TCP 連線。
+
+DACT 依組件版本（`0.5.0.0`）走獨立 `Patch` 防火牆分支，同時保留 `v0.0.4.2`、`v0.1.0.0`、`v0.4.0.0` 的原有修補；未核對的中間版本（`0.1.0.1`～`0.3.x`、`0.4.0.1`～`0.4.x`）與高於 `0.5.0.0` 的版本都在載入前拒絕並說明原因。
+
+| 位置 | v0.5.0.0 的做法 |
+| --- | --- |
+| `Simulant.Game.Patch.Enable` | 程式碼空洞改由 `SimulantCompatibility.AllocateStandaloneSendHookMemory` 就近配置（`SimulantNearMemory.Allocate` 放寬至 64 KiB 並按 4 KiB 分頁向上對齊）；寫入前呼叫 `PrepareStandalonePatchEntry`，把三處發包函式的 `FF 25` 跳轉改為 5 位元組 `E9` 近跳，並同步截斷 `OriginalBytes` 供 `RestoreEntry` 精確還原，其餘修補保持原樣 |
+| `FirewallService.AppendSendTrampoline` | 改為 `SimulantCompatibility.AppendStandaloneSendTrampoline`：函式入口沒有被其他插件掛鉤時沿用上游的磁碟預期位元組與回跳；已被掛鉤時自動重新定位原有跳轉，保留原掛鉤鏈 |
+| `FirewallService.Enable` | 入口加入 `SimulantCompatibility.ValidateStandalonePatchSendHookEntries`，寫入任何掛鉤前先校驗發包入口形態與獨立原生記憶體權限 |
+| `ZoneService.HasTcpConnection` | 上游依賴 .NET Framework 的 `System.Management` 查詢 WMI；改為 `SimulantCompatibility.HasTcpConnection`，直接呼叫 `iphlpapi.dll` 的 `GetExtendedTcpTable` 檢查 IPv4/IPv6 連線 |
+| 其餘修補 | 沿用 v0.4.0.0 |
 
 ## 維護者驗證
 

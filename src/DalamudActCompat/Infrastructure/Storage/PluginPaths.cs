@@ -29,11 +29,8 @@ public sealed class PluginPaths
             ConfigDirectory,
             "bundled-plugin-updates");
         ResourcePackCacheDirectory = Path.Combine(ConfigDirectory, "resource-packs");
-        CloudCredentialFile = Path.Combine(ConfigDirectory, "cloud-account.dat");
         AiKeyFile = Path.Combine(ConfigDirectory, "ai-key.dat");
         AiKeyDirectory = Path.Combine(ConfigDirectory, "ai-keys");
-        CloudDeviceFile = Path.Combine(ConfigDirectory, "cloud-device.dat");
-        CloudBanFile = Path.Combine(ConfigDirectory, "cloud-ban.dat");
         CloudRollbackDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "DalamudActCompat",
@@ -70,17 +67,12 @@ public sealed class PluginPaths
 
     public string ResourcePackCacheDirectory { get; }
 
-    public string CloudCredentialFile { get; }
-
     // The AI 助手 API key, DPAPI-protected for the current Windows user.
     // The single-key file of builds before per-provider keys; only read to migrate it.
     public string AiKeyFile { get; }
 
     public string AiKeyDirectory { get; }
 
-    public string CloudDeviceFile { get; }
-
-    public string CloudBanFile { get; }
 
     public string CloudRollbackDirectory { get; }
 
