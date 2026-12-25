@@ -8,7 +8,7 @@
       "ACT",
       "DACT"
     ],
-    "AssemblyVersion": "1.0.2.1",
+    "AssemblyVersion": "1.0.2.5",
     "TestingAssemblyVersion": null,
     "Description": "台服 API 13 專用測試候選版，預設繁體中文。整合戰鬥統計、Cactbot、HTML 懸浮窗、快捷鍵與 ACT 擴充套件；不包含 Matcha。遊戲內相容性仍待驗收。",
     "Punchline": "台服專用 ACT 相容平台，預設繁體中文。",
@@ -18,11 +18,11 @@
     "DalamudApiLevel": 13,
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.1/DalamudActCompat-TW-candidate.zip",
-    "DownloadLinkUpdate": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.1/DalamudActCompat-TW-candidate.zip",
-    "DownloadLinkTesting": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.1/DalamudActCompat-TW-candidate.zip",
-    "LastUpdate": 1798194327,
-    "Changelog": "DACT 1.0.2.1 台服測試候選版：只包含安全性修正和一處啟動問題的修正，建議盡快更新。改進本機介面的安全性，OBS、瀏覽器和 Browsingway 裡的懸浮視窗以及 PostNamazu 的網頁工具用法不變。擴充套件啟動時不再偶爾卡住 15 秒。還原雲端備份時保留這台電腦的 AI 助手設定、擴充套件權限和信任的擴充套件。尚未在台服遊戲內實機驗證，遇到問題請在 DACT 裡點「回饋」。更新後請完整重啟遊戲。",
+    "DownloadLinkInstall": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.5/DalamudActCompat-TW-candidate.zip",
+    "DownloadLinkUpdate": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.5/DalamudActCompat-TW-candidate.zip",
+    "DownloadLinkTesting": "https://github.com/JackyWilliam/DalamudActCompat-TW/releases/download/v1.0.2.5/DalamudActCompat-TW-candidate.zip",
+    "LastUpdate": 1798202463,
+    "Changelog": "DACT 1.0.2.5 台服測試候選版：移植原專案 1.0.2.1 至 1.0.2.5 中適用台服的內容。寶寶椅等觸發器包的設定不再遺失。登入、好友和雲端備份改由 DactAccount.exe 處理，不用重新登入，工作管理員裡看到它是正常的。新增戰鬥明細與死亡回放、ACT 日誌匯入和回放、音訊與 TTS 設定、遊戲內原生融合（實驗，預設關閉）。極限技不再算進個人 DPS。修正部分 PictoACT 繪圖不顯示。SilverDasher 更新到 0.7.0.1，仿生石支援 v0.5.0.0。尚未在台服遊戲內實機驗證，遇到問題請在 DACT 裡點「回饋」。更新後請完整重啟遊戲。",
     "CanUnloadAsync": true,
     "IconUrl": "https://raw.githubusercontent.com/JackyWilliam/DalamudActCompat-TW/main/src/DalamudActCompat/images/icon.png"
   }
