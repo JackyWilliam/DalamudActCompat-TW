@@ -179,9 +179,9 @@ try
     {
         NativeOverlayFusionSmokeTests.Run();
         var debugLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Debug",
-            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+            Path.GetFileName(AppContext.BaseDirectory.TrimEnd('\\')), "win-x64", "WebView2Loader.dll");
         var releaseLoader = Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
-            "net10.0-windows", "win-x64", "WebView2Loader.dll");
+            Path.GetFileName(AppContext.BaseDirectory.TrimEnd('\\')), "win-x64", "WebView2Loader.dll");
         var loader = File.Exists(debugLoader) ? debugLoader : releaseLoader;
         await NativeOverlayFusionSmokeTests.RunLiveAsync(testRoot, loader);
         return 0;
@@ -190,7 +190,7 @@ try
     {
         await OverlayCompatibilitySmokeTests.RunLiveAsync(testRoot,
             Path.Combine(FindProjectRoot(), "src", "DalamudActCompat.ActRuntime", "bin", "Release",
-                "net10.0-windows", "win-x64", "WebView2Loader.dll"));
+                Path.GetFileName(AppContext.BaseDirectory.TrimEnd('\\')), "win-x64", "WebView2Loader.dll"));
         return 0;
     }
     if (args.Contains("--feedback-1013-only", StringComparer.Ordinal))
